@@ -4,10 +4,10 @@ This file is for an AI agent picking up work on this repository. It covers what 
 owner likes to work, how the code fits together, what has been done, and what is still open. Read it
 before changing anything. The user-facing docs are in `README.md` and `docs/`. The code map and data flow
 are in [`docs/development.md`](docs/development.md). **Which file holds which feature** is mapped in
-[`docs/architecture.md`](docs/architecture.md). The current state and next steps are in `project_context.md`
-and `project_roadmap.md` in the repository root.
+[`docs/architecture.md`](docs/architecture.md). Where everything else lives is listed in section 2 under
+**Where state lives**; each fact is kept in one place only.
 
-Last updated: 16 November 2026 (City road maps).
+Last updated: 25 November 2026 (state files consolidated).
 
 ---
 
@@ -52,11 +52,18 @@ Repo: `github.com/natemcoleman/MoonPlotter`. Licence: MIT. Python 3.12 on Window
   prompt, so a fresh clone can get it. See the setup checklist in `docs/data-sources.md`.
 - **Be accurate.** "Make no mistakes" was an explicit instruction. Check numbers and sources, and say
   clearly when something is modelled or untested.
-- End each status report with the owner's **pending physical test list** (section 7).
-- **Living state files:** keep `project_context.md` (overview, architecture, files, decisions, current
-  state) and `project_roadmap.md` (next steps, bugs, backlog, recently completed) in the repo root up to
-  date. Update both at each milestone or change of major task, and output both in full when the owner
-  types **"Update state"**. Read them first when picking up the project.
+- End each status report with the owner's **pending physical tests**: the "not yet verified on the
+  machine" list in the vault `STATUS.md`.
+- **Where state lives** (each fact in one place only):
+  - **Current state, next steps, pending physical tests:** the vault `STATUS.md`. **Session history:** the
+    vault `LOG.md`. Paths are in the last section of this file. Don't edit STATUS.md's AUTO-SUMMARY part;
+    record progress as a LOG.md entry and the owner's local summarizer rewrites it.
+  - **Bugs and backlog:** `project_roadmap.md` in the repo root.
+  - **Architecture and key decisions:** `project_context.md` in the repo root, plus
+    [`docs/architecture.md`](docs/architecture.md) for the feature → file map.
+  - **Commit history:** `git log`.
+  - When the owner types **"Update state"**: write the LOG.md entry, and update `project_roadmap.md` and
+    `project_context.md` only where bugs, backlog items or decisions changed.
 
 ### The owner's hardware and materials
 
@@ -78,7 +85,7 @@ Repo: `github.com/natemcoleman/MoonPlotter`. Licence: MIT. Python 3.12 on Window
   borders.
 - **Tests:** run `python tests/test_engines.py` from `MoonPlotter/` (49 tests, all passing). They need the
   full stack (PyQt6, vpype, rasterio, shapely). Running from `tests/` creates
-  a stray `tests/natural_earth/` folder (see the known issues in section 8); delete it, don't commit it.
+  a stray `tests/natural_earth/` folder (a known issue in `project_roadmap.md`); delete it, don't commit it.
 - **Line endings:** `.py` files use **CRLF**. Keep them CRLF when editing. Markdown docs are LF.
 - **PyCharm auto-adds new files to git.** Temporary scripts and test outputs you create (for example
   `_something.py`) get staged automatically. Run `git rm --cached` and delete them before committing.
@@ -147,6 +154,11 @@ Key points:
 
 ## 5. Things that are easy to get wrong
 
+- **Borders load in the background.** `contour_engine.load_borders()` imports geopandas and reads the
+  Natural Earth files on first call (thread-safe; later calls return at once). `main.py` starts it in a
+  `_BordersLoad` thread after the window opens, then fills the region list and draws the map borders.
+  Read `CE.HAS_GPD`, `CE.world_borders`, `CE.state_borders` at the time of use; **never** import them by
+  name (they'd stay `None`). Code that needs borders calls `CE.load_borders()` first.
 - **Z model.** `exporter.header()` homes, then sets `G92 Z-(PEN_DOWN_ABOVE_HOME_MM)`, so **Z0 = pen
   down**.
   - Pen up is `PEN_LIFT_MM` above Z0.
@@ -173,74 +185,7 @@ Key points:
 
 ---
 
-## 6. History (all on `main`)
-
-| Commit | Summary |
-|---|---|
-| Phase 1 `2651199` | UI polish, cutter depth, preview line widths, border layer fix |
-| Phase 2 `d2961db` | Random contour seams (vpype `reloop`), one-way sine squiggles, card cut-out with corner loops, filled Earth globe |
-| Phase 3 `96ce28d`, `fd5f62a` | Colourways, map-scale presets, aspect-locked selection, focus view, favourites, Natural Earth borders cached on disk, DEM in-memory cache, `.ovr` overviews |
-| Phase 4 `7216849` | Ski resorts, multi-page tiling, SVG import; fixed the page-edge stroke drawn by every pen; fixed a regional-DEM NameError |
-| `96b8297` | Jenny and Jackson lakes (modelled), whole-disc globe fills for every fill style, show/hide individual pages, typed contour interval kept on redraw (**Auto** button), Solar System all-planets diagram |
-| `4490743` | Hide/show buttons for the source map and layers panes |
-| `f46e4d7` | **Layered cut-outs** (stacked cardstock relief) |
-| `021070e` | **Pen and knife height calibration** dialog, `machine_settings.json`, real Z speed in time estimates, new tests |
-| `5a6fb6c`, `a2e67cd` | `AGENTS.md` / `CLAUDE.md` handover notes; `project_context.md` and `project_roadmap.md` |
-| City road maps commit | **City road maps** (`city_roads.py`, City mode), POST support in `net.fetch_bytes`, `docs/city-maps.md`, `docs/architecture.md` |
-
-The original 4-phase roadmap (UI polish → pathing and G-code → workflow presets → new features) is
-complete.
-
----
-
-## 7. Owner's pending physical tests (remind them at the end of each report)
-
-Confirmed by the owner on the machine (16 Nov 2026): pen and knife heights calibrated (values committed in
-`config.py`: pen-down 4.55 mm, lift 1.5 mm), two-finger scroll and pinch, a Paris city map plot (made before
-the tiny-shape and dead-end filters), and the card cut-out with two knife passes.
-
-1. On the next plot, check that the **line along the right edge** is gone. It was most likely the
-   page-edge stroke fixed in Phase 4. This was never confirmed on paper.
-2. Plot a city map with the **new filters** (tiny water / park shapes, dead-end roads) and compare.
-3. Do a small **layered cut-out** (stacked cardstock).
-
-Also untested on the machine: tiled multi-page plots (alignment across the gap), lake and Solar System
-diagram exports, ski overlay combined with tiling, and SVG import of real Inkscape or Illustrator files.
-
----
-
-## 8. Known issues and ideas (none started)
-
-Known issues:
-
-- **Slow start-up** (30 to 45 s), because borders and geopandas load at import. Fix: load them lazily,
-  the first time Earth is selected.
-- The Natural Earth cache path is **relative to the working directory**. Running tests from `tests/`
-  downloads into `tests/natural_earth/`. Make it relative to the app folder.
-- Layered cut-outs of **lake bowls** (Tahoe) need one sheet per layer, because every layer is nearly the
-  whole rectangle. The plot must be about 10 mm smaller than the cut sheet.
-- **Region clipping** (country or state) is ignored in layered cut-out mode, and circle mode is
-  unsupported there.
-- The Solar System diagram is laid out for **landscape** paper only.
-- Pane visibility (source map and layers) **isn't remembered** between sessions.
-
-Ideas the owner has seen (ask before starting any):
-
-- Faster start-up (above).
-- Registration or corner marks for tiled pages.
-- Hatch fills for SVG import (fills are currently ignored).
-- An in-app "add a resort or lake" dialog.
-- One-click poster presets.
-- An "equal area per layer" option for layered cut-outs.
-- Per-height card colours (the checkbox exists).
-- A portrait layout for the Solar System diagram.
-- Screenshots for the new docs features.
-- The **real Jenny and Jackson Lake survey rasters**: the NPS raster cited in Larsen et al. 2016. The
-  owner could request them. Plug them in by setting `kind: 'survey'` in `config.LAKES`.
-
----
-
-## 9. Quick reference: where to change things
+## 6. Quick reference: where to change things
 
 | Want to… | Edit |
 |---|---|
@@ -253,3 +198,24 @@ Ideas the owner has seen (ask before starting any):
 | Change machine heights | **Tools › Calibrate…** (writes `machine_settings.json`); defaults in `config.py` |
 | Change the layered cut-out packing or cutting | `layer_cut.py` (constants at the top) |
 | Change city road types, extras or the crowding check | `ROAD_CLASSES`, `EXTRAS`, `CROWD_*` at the top of `city_roads.py` |
+
+## Project memory in the Obsidian vault
+
+Every AI tool the owner uses shares one status file and session log for this project, kept in his Obsidian vault:
+
+- Status: `C:\Users\natec\Desktop\markdown\Projects\MoonPlotter\STATUS.md`
+- Log: `C:\Users\natec\Desktop\markdown\Projects\MoonPlotter\LOG.md`
+
+**Start of a session:** if you can read those files, read STATUS.md and the last 3 LOG.md entries before starting. STATUS.md is the single record of where the project stands; see **Where state lives** in section 2 for everything else.
+
+**End of a session:** append one entry to the bottom of LOG.md in exactly this format (newest last). If you can't write to the vault, print the entry in a code block as your last message so the owner can paste it in.
+
+```
+## YYYY-MM-DD HH:MM · <model or agent name>
+- Did: what was worked on
+- Changed: files, settings or parts touched
+- Decided: any decisions made (or "none")
+- Next: the single most useful next step
+```
+
+Don't edit the text between the `AUTO-SUMMARY` markers in STATUS.md (a local summarizer rewrites it from LOG.md), and never delete LOG.md entries.

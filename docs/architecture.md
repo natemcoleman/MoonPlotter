@@ -1,8 +1,8 @@
 # Architecture: where each feature lives
 
 This is a map of the code for people and AI assistants who need to find things quickly. Hand it to an agent
-together with [`AGENTS.md`](../AGENTS.md) (working rules and history) and the root `project_context.md` /
-`project_roadmap.md` (current state).
+together with [`AGENTS.md`](../AGENTS.md) (working rules), the root `project_context.md` (decisions) and
+`project_roadmap.md` (bugs and backlog). Current state is kept in the owner's Obsidian vault (see `AGENTS.md`).
 
 All application code is in `MoonPlotter/`. Data paths are relative to that folder: `main.py` switches to it on
 start-up. Line numbers are approximate and drift as the code changes; search for the names instead.

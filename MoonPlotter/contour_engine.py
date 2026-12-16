@@ -1,4 +1,5 @@
 import os
+import threading
 import warnings
 
 import numpy as np
@@ -11,10 +12,12 @@ from geometry_utils import chaikin_smooth, ortho_project
 
 MAX_CONTOUR_LEVELS = 600
 
-# Natural Earth borders are loaded ONCE here; main.py imports them from this module.
-# They are downloaded the first time the app runs and kept in NATURAL_EARTH_DIR, so later starts are
-# instant and work offline. To set up by hand, save the two zips below into that folder (keep the names).
-NATURAL_EARTH_DIR = "natural_earth"
+# Natural Earth borders are loaded ONCE here, by load_borders(). Importing geopandas takes many seconds,
+# so this no longer happens at import: main.py starts load_borders() in a background thread once the window
+# is open, and generate_contours() calls it (it returns at once if already loaded). The zips are downloaded
+# the first time and kept in NATURAL_EARTH_DIR, so later starts work offline. To set up by hand, save the
+# two zips below into that folder (keep the names).
+NATURAL_EARTH_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "natural_earth")
 NATURAL_EARTH_FILES = {
     'countries': "https://naturalearth.s3.amazonaws.com/110m_cultural/ne_110m_admin_0_countries.zip",
     'states': "https://naturalearth.s3.amazonaws.com/110m_cultural/ne_110m_admin_1_states_provinces.zip",
@@ -23,6 +26,8 @@ world_borders = None
 state_borders = None
 HAS_GPD = False
 BORDERS_ERROR = None        # why borders are unavailable (shown once in the app), or None
+_borders_lock = threading.Lock()
+_borders_done = False       # True once load_borders() has finished (successfully or not)
 
 
 def natural_earth_path(kind):
@@ -47,23 +52,38 @@ def ensure_natural_earth():
     return paths
 
 
-try:
-    import geopandas as gpd
+def borders_ready():
+    """True once load_borders() has finished, whether or not it succeeded."""
+    return _borders_done
 
-    _ne = ensure_natural_earth()
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore")
-        world_borders = gpd.read_file(_ne['countries'])
-        state_borders = gpd.read_file(_ne['states'])
-    HAS_GPD = True
-except ImportError:
-    BORDERS_ERROR = "geopandas is not installed (pip install -r requirements.txt)."
-    print("WARNING: geopandas not installed - borders and region masking disabled.")
-except Exception as e:  # offline on first run, server error, bad download...
-    BORDERS_ERROR = f"{type(e).__name__}: {e}"
-    print(f"WARNING: could not load Natural Earth borders ({e}) - borders and region masking disabled.")
-    world_borders = None
-    state_borders = None
+
+def load_borders():
+    """Loads the Natural Earth borders on the first call (downloading the zips once if needed) and returns
+    HAS_GPD. Later calls return at once. Safe from any thread: a second caller waits for the first."""
+    global world_borders, state_borders, HAS_GPD, BORDERS_ERROR, _borders_done
+    with _borders_lock:
+        if _borders_done:
+            return HAS_GPD
+        try:
+            import geopandas as gpd
+
+            _ne = ensure_natural_earth()
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")
+                world = gpd.read_file(_ne['countries'])
+                states = gpd.read_file(_ne['states'])
+            world_borders, state_borders = world, states
+            HAS_GPD = True
+        except ImportError:
+            BORDERS_ERROR = "geopandas is not installed (pip install -r requirements.txt)."
+            print("WARNING: geopandas not installed - borders and region masking disabled.")
+        except Exception as e:  # offline on first run, server error, bad download...
+            BORDERS_ERROR = f"{type(e).__name__}: {e}"
+            print(f"WARNING: could not load Natural Earth borders ({e}) - borders and region masking disabled.")
+            world_borders = None
+            state_borders = None
+        _borders_done = True
+        return HAS_GPD
 
 
 def auto_contour_interval(relief_ft, target_lines=AUTO_CONTOUR_TARGET_LINES):
@@ -161,7 +181,11 @@ def generate_contours(dem_crop, data_extent, view_extent, params, progress_callb
 
     region_geom = None
     mask_polygon = None
-    if HAS_GPD and planet == 'Earth' and not is_lake and "None" not in selected_region:
+    # Borders load on first use (a no-op once the background load at start-up has finished)
+    need_borders = planet == 'Earth' and not is_lake and (
+        "None" not in selected_region or params.get('show_borders', True))
+    has_gpd = load_borders() if need_borders else False
+    if has_gpd and planet == 'Earth' and not is_lake and "None" not in selected_region:
         if progress_callback: progress_callback(f"Generating region mask for {selected_region}...")
         w_col = 'NAME' if 'NAME' in world_borders.columns else 'name' if 'name' in world_borders.columns else None
         s_col = 'name' if 'name' in state_borders.columns else None
@@ -268,7 +292,7 @@ def generate_contours(dem_crop, data_extent, view_extent, params, progress_callb
 
     # Geopolitical reference borders. Border LINES are clipped (not polygons), so no fake
     # border segments appear along the edges of the selection.
-    if params.get('show_borders', True) and planet == 'Earth' and not is_lake and HAS_GPD:
+    if params.get('show_borders', True) and planet == 'Earth' and not is_lake and has_gpd:
         if progress_callback: progress_callback("Extracting geopolitical borders...")
 
         def append_border(coords):

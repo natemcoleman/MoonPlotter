@@ -1,31 +1,23 @@
 # project_roadmap.md
 
-_Last updated: 16 Nov 2026 · `main` after the City road maps commit_
+_Last updated: 25 Nov 2026_
 
-## Immediate Next Steps
-1. **Physical verification pass (owner).**
-   - Plot a city map with the new filters (tiny water / park shapes, dead-end roads) and compare it with the
-     Paris plot made before them.
-   - Run a short contour plot to confirm the right-edge line is gone.
-   - Do a small layered cut-out: Grand Targhee, 100 × 100 mm map, 150 mm sheets, 4–6 layers.
-   - Note any knife issues: pieces not dropping out, corner tearing, alignment-outline offset.
-2. **Investigate the exit code 0xC0000005** seen twice when the app closed right after a G-code export
-   (needs the owner's description of what happened).
-3. **Faster start-up (agent).**
-   - Move the geopandas and Natural Earth loading out of import time, so they load on first Earth use.
-   - Make the Natural Earth cache path absolute (relative to the app folder).
-   - Goal: the window appears in under 10 s, down from 30–45 s.
-   - Before starting, outline the plan; it touches `contour_engine` imports.
+> Bugs and backlog only. Current state, next steps and pending physical tests live in the Obsidian vault
+> (`STATUS.md` / `LOG.md`, paths in `AGENTS.md`); finished work is in `git log`.
 
 ## Pending Bugs/Issues
+- **Exit code 0xC0000005** seen twice when the app closed right after a G-code export. Needs the owner's
+  description of what happened before it can be investigated.
 - **City downloads are slow when Overpass is busy.** D.C. took about 5 minutes, Paris about 10, with many
   HTTP 502 retries. They're resumable and only needed once per city. The backup Overpass servers
   (kumi.systems, private.coffee) weren't answering in Nov 2026.
 - City maps: where a road runs exactly along the city limit, clipping leaves it as short dashes (visible
   on D.C.'s north-east edge). A possible fix is to keep roads within a few metres outside the boundary.
-- Slow start-up (30–45 s), caused by the borders and geopandas import.
-- The Natural Earth cache uses a path relative to the working directory, so running tests from `tests/`
-  creates `tests/natural_earth/`.
+- **Slow start-up (30–45 s): fix written 25 Nov, not yet tried in the app.** geopandas and the Natural
+  Earth borders now load in a background thread after the window opens (`CE.load_borders()`,
+  `_BordersLoad` in `main.py`), and the cache path is absolute. The console prints "Window ready … s" and
+  "Borders ready … s". Remove this item once the owner confirms the faster start-up; if the window is
+  still slow, the remaining time is elsewhere (PyQt6, matplotlib, rasterio imports or the Earth colour map).
 - Tool-load pauses happen at different heights (first pen at the lift height, later tools at Z25). This
   is harmless with fixed-height holders but inconsistent.
 - Layered cut-outs:
@@ -56,39 +48,3 @@ _Last updated: 16 Nov 2026 · `main` after the City road maps commit_
 - One-click poster presets, for example navy paper + diagram + white pens.
 - Remember pane visibility.
 - Screenshots of the other new features in `docs/` (layered cut-outs, Solar System diagram, calibration dialog).
-
-## Recently Completed
-- Verified on the machine: calibration (pen-down 4.55 mm, lift 1.5 mm in `config.py`), trackpad gestures, a
-  Paris city map plot, and the two-pass card cut-out.
-- City maps: **Skip dead-end roads shorter than** (default 1 mm). Roads are split at junctions and short
-  stretches that end in nothing are dropped: cul-de-sacs, driveways, spurs, stray bits, clip-edge dashes.
-  Through-streets are always kept. Washington DC residential: about 660–830 stubs dropped, about 13% fewer
-  strokes. 49/49 tests pass.
-- City maps: tiny shapes are skipped. Water / park / extra shapes under **2 mm** on paper (setting in the City
-  section) and loose road bits under 1 mm that touch no other road are left out; extras are simplified at
-  0.1 mm. Washington DC: about 1,050–1,160 specks skipped (about 1,240 extra strokes → 94–191). 48/48 tests pass.
-- **Two knife passes** (`CUTOUT_PASSES = 2`) for every cut: card cut-out, layered cut-out pieces and Cutter-tool
-  lines (closed outlines lap without lifting; open lines are re-cut from their start). 46/46 tests pass.
-- Docs: example city plots (`docs/images/city_washington_dc.png`, `city_paris.png`) in the README gallery
-  and `docs/city-maps.md`.
-- City maps: the title is now left-justified in the bottom-left corner and takes no strip of its own, so the
-  map is as large as the page allows; roads under the lettering are cut away. The default name keeps a short
-  typed abbreviation ("Washington, D.C." → WASHINGTON DC). 45/45 tests pass.
-- **Calibration dialog shows the `config.py` lines live.** Enter the first solid line or the first square that
-  drops out, and the exact `PEN_DOWN_ABOVE_HOME_MM` / `PEN_LIFT_MM` / `CUTTER_Z_OFFSET_MM` lines appear, with
-  Copy and Use buttons. **Read a test file…** takes the heights from an earlier test's G-code. The knife depth
-  is corrected if the pen-down height changed after the knife test. 44/44 tests pass.
-- **City road maps** (Subject › City). Covers boundary or rectangle clip, smallest road type, thick/thin pens
-  or a single pen, and water, coastline, rivers, rail, parks and outline extras. Also a crowding check with
-  a red overlay, a title, project save/load, resumable tiled downloads and `net.fetch_bytes` POST support.
-  Tested with Washington, D.C. and Paris; 43/43 tests pass.
-- `docs/architecture.md`: a feature → file map for people and agents.
-- Added `project_context.md` and `project_roadmap.md` (these files) as living state documents.
-- `5a6fb6c` — `AGENTS.md` handover notes and `CLAUDE.md` pointer; `docs/development.md` module table updated.
-- `021070e` — Pen and knife height calibration dialog, `machine_settings.json` per-machine overrides,
-  Z-speed-aware time estimates, new tests (38/38 pass).
-- `f46e4d7` — Layered cardstock cut-outs: height bands, pen marks, sheet packing, knife paths, sheet preview, per-sheet G-code and SVG.
-- `4490743` — Hide/show buttons for the source map and layers panes.
-- `96b8297` — Jenny and Jackson lakes (modelled), whole-disc globe fills, page show/hide, manual contour
-  interval kept on redraw (Auto button), all-planets Solar System diagram.
-- `7216849` — Phase 4: ski resorts, multi-page tiling, SVG import; page-edge stroke and regional-DEM bug fixes.

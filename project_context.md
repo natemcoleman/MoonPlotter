@@ -1,6 +1,9 @@
 # project_context.md
 
-_Last updated: 16 Nov 2026 · repo state: `main` after the City road maps commit (not pushed)_
+_Last updated: 25 Nov 2026_
+
+> Architecture and key decisions only. Current state and next steps live in the Obsidian vault
+> (`STATUS.md` / `LOG.md`, paths in `AGENTS.md`); bugs and backlog are in `project_roadmap.md`.
 
 ## Project Overview
 **MoonPlotter** ("Topo Plotter Studio — Cartographer Edition", github.com/natemcoleman/MoonPlotter, MIT) is a
@@ -84,15 +87,8 @@ All application code is in `MoonPlotter/`. Data paths are relative to that folde
 In layered cut-out mode, `export_cut_sheets()` writes one file per sheet instead: pen marks, `M0` for the knife, then the cuts.
 
 ## Key Decisions & Constraints
-- **Owner's rules:**
-  - keep the repo light (no heavy dependencies);
-  - **outline a plan and ask before** refactoring the pipeline or changing G-code that moves the machine;
-  - commit to `main` once it works; **the owner pushes**;
-  - test in the real app via PyCharm;
-  - feed rates live in `plotter_pens.json`;
-  - any data not in the repo must come with instructions or an in-app download prompt;
-  - be accurate and label anything modelled or untested;
-  - keep this file and `project_roadmap.md` updated at milestones and on "Update state".
+- **Owner's rules:** see `AGENTS.md` section 2 (ask before refactoring the pipeline or changing G-code that
+  moves the machine; the owner pushes).
 - **Z model:**
   - `G28`, then `G92 Z-(PEN_DOWN_ABOVE_HOME_MM)`, so Z0 = pen down;
   - pen up is at `PEN_LIFT_MM`;
@@ -131,31 +127,3 @@ In layered cut-out mode, `export_cut_sheets()` writes one file per sheet instead
 - **Environment limits for agents:** the owner's Linux bridge has no network and no PyQt6, vpype or
   rasterio. App code runs only on Windows through PyCharm, which agents can click but not type into.
   Network fetches work only from the owner's PC.
-
-## Current State
-- The original 4-phase roadmap (UI polish → pathing and G-code → workflow presets → new features) is
-  **complete**. Since then the project has added:
-  - Jenny and Jackson lakes;
-  - whole-disc globe fills;
-  - page show/hide;
-  - the typed contour interval kept on redraw;
-  - the Solar System diagram;
-  - pane hide/show buttons;
-  - **layered cut-outs**;
-  - **pen and knife height calibration**;
-  - **city road maps** (tested on screen with Washington, D.C. and Paris, including G-code export and
-    project save/load);
-  - `docs/architecture.md`, a feature → file map.
-- All 49 tests pass. Everything up to `4e40b85` is pushed.
-- **Verified on the machine (16 Nov 2026):**
-  - calibration (values in `config.py`: pen-down 4.55 mm, lift 1.5 mm);
-  - trackpad scroll and pinch;
-  - a Paris city map, made before the new filters;
-  - the card cut-out with two knife passes.
-- **Not yet verified on the machine:**
-  - a city map with the tiny-shape and dead-end filters;
-  - the right-edge line fix;
-  - layered cut-outs;
-  - tiled plots;
-  - lake and diagram exports;
-  - SVG import of real files.

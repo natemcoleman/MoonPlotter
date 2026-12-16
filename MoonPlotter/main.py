@@ -1,5 +1,7 @@
 import sys
 import os
+import time
+_T_START = time.perf_counter()          # start-up timing, printed once the window is ready
 import json
 import tempfile
 import copy
@@ -128,9 +130,10 @@ except ImportError:
     HAS_VPYPE = False
     print("WARNING: vpype API not found. Please 'pip install vpype vpype-gcode'")
 
-# Natural Earth borders are downloaded once, in contour_engine (shared with the worker).
-from contour_engine import HAS_GPD, world_borders, state_borders, BORDERS_ERROR, NATURAL_EARTH_DIR, \
-    NATURAL_EARTH_FILES
+# Natural Earth borders live in contour_engine (shared with the worker). They load in the background after
+# the window opens (_BordersLoad), so read them as CE.HAS_GPD / CE.world_borders / ... at the time of use.
+import contour_engine as CE
+from contour_engine import NATURAL_EARTH_DIR, NATURAL_EARTH_FILES
 import dem_prep
 import ski
 import svg_import
@@ -396,6 +399,17 @@ class _TrackpadNav(QObject):
         return True
 
 
+class _BordersLoad(QThread):
+    """Imports geopandas and reads the Natural Earth borders in the background, so the window opens first."""
+    done = pyqtSignal()
+
+    def run(self):
+        try:
+            CE.load_borders()
+        finally:
+            self.done.emit()
+
+
 class PlotterApp(QMainWindow):
     def __init__(self):
         super().__init__()
@@ -495,6 +509,9 @@ class PlotterApp(QMainWindow):
         self.init_ui()
         self.setup_hotkeys()
         self.switch_planet()
+        # Borders (geopandas) load after the window is up; the region list and map borders appear when ready
+        self._borders_thread = None
+        QTimer.singleShot(0, self._start_borders_load)
 
     def setup_hotkeys(self):
         QShortcut(QKeySequence("Ctrl+Z"), self).activated.connect(self.undo_action)
@@ -689,12 +706,7 @@ class PlotterApp(QMainWindow):
         self.combo_region = QComboBox()
         self.combo_region.setEditable(True)
         self.combo_region.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)
-        regions = self._fill_region_combo()
-        if regions:
-            completer = QCompleter(regions)
-            completer.setCaseSensitivity(Qt.CaseSensitivity.CaseInsensitive)
-            completer.setFilterMode(Qt.MatchFlag.MatchContains)
-            self.combo_region.setCompleter(completer)
+        self._set_region_completer(self._fill_region_combo())
         self.combo_region.currentTextChanged.connect(self.on_region_changed)
         self.btn_fav_region = self._fav_button("region", self.toggle_fav_region)
         region_row = QHBoxLayout()
@@ -1674,6 +1686,50 @@ class PlotterApp(QMainWindow):
             self._paper_color_index = cb.currentIndex()
         cb.blockSignals(False)
 
+    def _set_region_completer(self, regions):
+        if regions:
+            completer = QCompleter(regions)
+            completer.setCaseSensitivity(Qt.CaseSensitivity.CaseInsensitive)
+            completer.setFilterMode(Qt.MatchFlag.MatchContains)
+            self.combo_region.setCompleter(completer)
+
+    def _start_borders_load(self):
+        if CE.borders_ready():
+            self._on_borders_loaded()
+            return
+        self._borders_thread = _BordersLoad()
+        self._borders_thread.done.connect(self._on_borders_loaded)
+        self._borders_thread.start()
+
+    def _on_borders_loaded(self):
+        """Borders finished loading in the background: add states / countries to the region list and draw
+        the borders on the source map."""
+        print(f"Borders ready {time.perf_counter() - _T_START:.1f} s after start")
+        cb = self.combo_region
+        name = cb.currentText()
+        cb.blockSignals(True)
+        self._set_region_completer(self._fill_region_combo())
+        cb.setCurrentText(name)
+        cb.blockSignals(False)
+        if self.active_planet == 'Earth' and not self.mission_mode:
+            self._draw_border_artists()
+            self.canvas_map.draw_idle()
+            if not CE.HAS_GPD:
+                self.explain_missing_borders()
+
+    def _draw_border_artists(self):
+        """Draws the country and state borders on the source map, once per map, if they're loaded."""
+        if not (CE.HAS_GPD and self.active_planet == 'Earth') or self.border_artists:
+            return
+        before = set(self.ax_map.collections)
+        CE.world_borders.boundary.plot(ax=self.ax_map, edgecolor='#F4E9CF', linewidth=0.6, alpha=0.7, zorder=2)
+        CE.state_borders.boundary.plot(ax=self.ax_map, edgecolor='#F4E9CF', linewidth=0.25, alpha=0.45, zorder=2)
+        self.border_artists.extend(c for c in self.ax_map.collections if c not in before)
+        self.ax_map.set_xlabel('')     # geopandas adds CRS axis labels; the card title says enough
+        self.ax_map.set_ylabel('')
+        for artist in self.border_artists:
+            artist.set_visible(self.chk_borders.isChecked())
+
     def _fill_region_combo(self):
         """'Clip to region': None, favourites, a divider, then Lakes / States / Countries under headers.
         Returns every selectable region name (for the type-to-search completer)."""
@@ -1681,11 +1737,12 @@ class PlotterApp(QMainWindow):
         cb.clear()
         cb.addItem(self.REGION_NONE)
         states, countries = [], []
-        if HAS_GPD:
-            w_col = 'NAME' if 'NAME' in world_borders.columns else 'name' if 'name' in world_borders.columns else None
-            s_col = 'name' if 'name' in state_borders.columns else None
-            if s_col: states = sorted(set(state_borders[s_col].dropna().tolist()))
-            if w_col: countries = sorted(set(world_borders[w_col].dropna().tolist()))
+        if CE.HAS_GPD:
+            wb, sb = CE.world_borders, CE.state_borders
+            w_col = 'NAME' if 'NAME' in wb.columns else 'name' if 'name' in wb.columns else None
+            s_col = 'name' if 'name' in sb.columns else None
+            if s_col: states = sorted(set(sb[s_col].dropna().tolist()))
+            if w_col: countries = sorted(set(wb[w_col].dropna().tolist()))
         lake_names = list(REGION_LAKES)
         resorts = [ski.region_label(n) for n in ski.RESORTS]
         known = set(lake_names) | set(resorts) | set(states) | set(countries)
@@ -3895,7 +3952,8 @@ class PlotterApp(QMainWindow):
 
     def explain_missing_borders(self):
         """Once per session: why there are no country / state borders, and how to get them."""
-        if HAS_GPD or self.__dict__.get('_borders_help_shown'):
+        # Wait for the background load: until it finishes, missing borders just mean "not loaded yet"
+        if not CE.borders_ready() or CE.HAS_GPD or self.__dict__.get('_borders_help_shown'):
             return
         self._borders_help_shown = True
         files = "".join(f"<li><a href='{u}'>{u.rsplit('/', 1)[-1]}</a></li>" for u in NATURAL_EARTH_FILES.values())
@@ -3903,7 +3961,7 @@ class PlotterApp(QMainWindow):
             self, "Country and state borders",
             "<p>Borders and <b>Clip to region</b> need the Natural Earth outlines, which are downloaded "
             "automatically the first time the app starts. That didn't work:</p>"
-            f"<p><i>{BORDERS_ERROR}</i></p>"
+            f"<p><i>{CE.BORDERS_ERROR}</i></p>"
             "<p>Check the internet connection and restart the app, or download these two files and put them "
             f"(still zipped) in <b>{os.path.join(APP_DIR, NATURAL_EARTH_DIR)}</b>:</p><ul>{files}</ul>")
 
@@ -3970,16 +4028,9 @@ class PlotterApp(QMainWindow):
         self.ax_map.set_xticks(range(-180, 181, 60))
         self.ax_map.set_yticks(range(-90, 91, 30))
 
-        # Preload Geopandas Borders invisibly
+        # Country and state borders (only once the background load has finished; see _on_borders_loaded)
         self.border_artists = []
-        if HAS_GPD and self.active_planet == 'Earth':
-            world_borders.boundary.plot(ax=self.ax_map, edgecolor='#F4E9CF', linewidth=0.6, alpha=0.7, zorder=2)
-            state_borders.boundary.plot(ax=self.ax_map, edgecolor='#F4E9CF', linewidth=0.25, alpha=0.45, zorder=2)
-            self.border_artists.extend(self.ax_map.collections)
-            self.ax_map.set_xlabel('')     # geopandas adds CRS axis labels; the card title says enough
-            self.ax_map.set_ylabel('')
-        for artist in self.border_artists:
-            artist.set_visible(self.chk_borders.isChecked())
+        self._draw_border_artists()
 
         # Sharper regional data (Tools > Data sources): colour drawn on top, elevation coverage outlined
         self.draw_regional_overlays(redraw=False)
@@ -6359,4 +6410,5 @@ if __name__ == '__main__':
     apply_theme(app)
     window = PlotterApp()
     window.showMaximized()
+    QTimer.singleShot(0, lambda: print(f"Window ready {time.perf_counter() - _T_START:.1f} s after start"))
     sys.exit(app.exec())
