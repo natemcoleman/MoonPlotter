@@ -192,7 +192,8 @@ class LayerPanel(QWidget):
             self.total.setText("")
             return
         html = "<table width='100%' cellspacing='0' cellpadding='1'>" + "".join(
-            f"<tr><td>{i + 1}. {n}</td><td align='right'>{t}</td></tr>" for i, (n, t) in enumerate(rows)) + "</table>"
+            f"<tr><td>{i + 1}. {n}</td><td align='right'>{t.replace('<', '&lt;')}</td></tr>"      # '< 1 min' isn't a tag
+            for i, (n, t) in enumerate(rows)) + "</table>"
         self.order.setText(html)
         self.total.setText(f"Total \u2248 {total}" if total else "")
 

@@ -64,16 +64,17 @@ All application code is in `MoonPlotter/`. Data paths are relative to that folde
 | `ski.py` | Ski resorts (Overpass, mirror fallbacks, boundary filter) → run and lift segments; cached in `ski_resorts/*.json` |
 | `svg_import.py`, `image_trace.py` | Multi-layer SVG import; image tracing |
 | `city_roads.py` | **City road maps:** Nominatim boundary, Overpass download in ~60 km² parts (POST, retries, resumable, split on failure), `cities/*.npz` cache, road classes, clip to boundary or rectangle, two-pen split, joining OSM pieces into long strokes, crowding check, title |
+| `tile_patterns.py` | **Tile designs** (Tiles mode): Alhambra star and birds, Gaudí mosaic, stained glass; solid fill; a pen per part |
 | `missions.py`, `mission_plot.py`, `system_diagram.py` | JPL Horizons missions and charts; poster-style all-planets diagram |
 | `layer_cut.py` | **Layered cut-outs:** height bands → shapely polygons → clean-up → pen marks (next-layer outline and layer number) → packing on sheets (FFT raster, 45° rotations, nesting in holes) → knife paths |
 | `calibrate_z.py` | Pen-height and knife-depth test-ladder G-code, the result maths, reading a saved test file, the `config.py` lines |
 | `project_io.py`, `ui_widgets.py`, `theme.py` | Projects and presets, colourways; widgets; Qt style |
-| `tests/test_engines.py` | 49 engine tests: G-code safety, contours, hatch, missions, tracing, cut-outs, calibration, city maps |
+| `tests/test_engines.py` | 54 engine tests: G-code safety, contours, hatch, missions, tracing, cut-outs, calibration, city maps, tile designs |
 | `AGENTS.md`, `CLAUDE.md`, `docs/` | Agent handover notes; user and developer docs; **`docs/architecture.md`** maps every feature to its file |
 
 **Data model:** everything drawable is a list of segment dicts `{'type','layer','seg' (n×2),'level','pen_id'}`.
 - Map modes use lon/lat coordinates.
-- Paper modes (Solar System, Image, City, calibration sheet) use mm, with the frame `[0, pw, -ph/2, ph/2]`.
+- Paper modes (Solar System, Image, City, Tiles, calibration sheet) use mm, with the frame `[0, pw, -ph/2, ph/2]`.
 
 **Render flow:** `_start_render()` → `RenderWorker` → `on_render_success()` → decorations → `render_canvas()`
 (or the ink simulation; or `_draw_cut_preview()` in layered cut-out mode).
@@ -118,6 +119,12 @@ In layered cut-out mode, `export_cut_sheets()` writes one file per sheet instead
   - City layers skip vpype's merge and 2 mm filter (`FINE_LAYERS`). The app joins the pieces itself, and
     the filter would leave gaps between junctions.
   - Overpass needs POST for long queries (GET → HTTP 502); the backup servers were down in Nov 2026.
+- **Tile designs:**
+  - Tiles mode is a paper mode (`mission_mode and tiles_mode`). The designs are original, in the style of the
+    Alhambra and Gaudí, not copies of real walls or windows.
+  - Shapes are filled completely by default (owner's choice): hatch lines overlap each other and the outline, and
+    touch-up strokes close what is left. The fill stays closed if a pen writes at 6/7 of its nominal width.
+  - Tile layers skip vpype's merge and 2 mm filter, which would drop the touch-up strokes.
 - **Jenny and Jackson Lake beds are modelled, not surveyed.** The outline and depth range are real; the
   bed shape is idealised. Depths come from Larsen et al. 2016 and USGS 2005.
 - **Code conventions:**

@@ -27,6 +27,7 @@ It can make:
   runs and lifts over contours).
 - **Solar System** mission trajectory charts (JPL Horizons) and a poster-style **all-planets diagram**.
 - **City road maps**: every road of a city from OpenStreetMap, after anvaka/city-roads.
+- **Spanish tile designs**: Alhambra stars and birds, a Gaudí mosaic and stained glass, filled solid.
 - **Image tracing** and **multi-layer SVG import**.
 - **Multi-page (tiled) plots**, **card cut-outs** and **layered cardstock relief maps**. Layered relief
   maps are stacked height bands, cut with the knife and marked with the pen.
@@ -83,7 +84,7 @@ Repo: `github.com/natemcoleman/MoonPlotter`. Licence: MIT. Python 3.12 on Window
 - **Running:** open `MoonPlotter/main.py` in PyCharm and use **Run › Current File**. The window takes
   **30 to 45 s** to appear: importing `workers` → `contour_engine` loads geopandas and the Natural Earth
   borders.
-- **Tests:** run `python tests/test_engines.py` from `MoonPlotter/` (49 tests, all passing). They need the
+- **Tests:** run `python tests/test_engines.py` from `MoonPlotter/` (54 tests, all passing). They need the
   full stack (PyQt6, vpype, rasterio, shapely). Running from `tests/` creates
   a stray `tests/natural_earth/` folder (a known issue in `project_roadmap.md`); delete it, don't commit it.
 - **Line endings:** `.py` files use **CRLF**. Keep them CRLF when editing. Markdown docs are LF.
@@ -116,7 +117,7 @@ Key points:
 - **Everything drawable is a list of segment dicts**: `{'type', 'layer', 'seg' (n×2 array), 'level',
   'pen_id'}`.
   - **Map modes** (Earth, Moon, Mars) use lon/lat data coordinates.
-  - **Paper modes** (Solar System, Image, City, calibration sheet) use millimetres, with frame
+  - **Paper modes** (Solar System, Image, City, Tiles, calibration sheet) use millimetres, with frame
     `[0, pw, -ph/2, ph/2]`.
   - `decorations.PaperFrame` and `PlotterApp._paper_frame()` convert between paper mm and data
     coordinates.
@@ -129,7 +130,7 @@ Key points:
   - The export figure's **background patch must stay hidden** (`_export_figure()`). Otherwise vpype reads
     it as a page-edge stroke drawn by every pen; this was a real bug, fixed in Phase 4.
 - **Layers that skip vpype simplification** (lettering and small marks): `FINE_LAYERS` and any `img:*`
-  layer. `TOP_LAYERS` draw above the text-blanking boxes.
+  or `tile:*` layer. `TOP_LAYERS` draw above the text-blanking boxes.
 - **Project persistence:** most widgets register in `PlotterApp._state_widgets()`. Extra state, such as
   hidden tiles or the manual-interval flag, is saved in the project dict and restored in
   `apply_project_state()`. Guard handlers with `self._loading`.
@@ -149,6 +150,7 @@ Key points:
 | `calib_dialog.py` | **Tools › Calibrate pen & knife heights** dialog. |
 | `dem_prep.py` | One-time `.ovr` overviews for the large global DEMs (**Tools › Speed up global elevation**). |
 | `city_roads.py` | **City road maps.** Nominatim boundary lookup, Overpass download in ~60 km² parts (resumable, split on failure), `cities/*.npz` cache (git-ignored), road classes, clip to boundary or rectangle, joining OSM pieces into long strokes, crowding check (pen-width raster + 3 mm window), title. No Qt. City mode in `main.py` is a paper mode (`mission_mode and city_mode`), like Image mode, so it doesn't use `RenderWorker`. City layers are in `FINE_LAYERS`, so vpype doesn't apply its 2 mm length filter, which would leave gaps between junctions. |
+| `tile_patterns.py` | **Tile designs** (Tiles mode, `mission_mode and tiles_mode`): geometry, solid fill, parts and default pens in `PATTERNS`. No Qt. The `TILES` heading in `main.py` is multi-page plots; this mode is under `TILE DESIGNS`. |
 
 ---
 
@@ -197,6 +199,7 @@ Key points:
 | Change G-code structure or safety | `exporter.py` (ask the owner first), plus `tests/test_engines.py` |
 | Change machine heights | **Tools › Calibrate…** (writes `machine_settings.json`); defaults in `config.py` |
 | Change the layered cut-out packing or cutting | `layer_cut.py` (constants at the top) |
+| Change a tile design, its default pens or the solid fill | `PATTERNS`, `SOLID_W`, `END_W` at the top of `tile_patterns.py` |
 | Change city road types, extras or the crowding check | `ROAD_CLASSES`, `EXTRAS`, `CROWD_*` at the top of `city_roads.py` |
 
 ## Project memory in the Obsidian vault

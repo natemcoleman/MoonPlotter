@@ -33,7 +33,7 @@ from matplotlib.figure import Figure
 from matplotlib.widgets import RectangleSelector
 from matplotlib.textpath import TextPath
 from matplotlib.transforms import Affine2D
-from matplotlib.collections import LineCollection
+from matplotlib.collections import LineCollection, PolyCollection
 import matplotlib.patches as patches
 
 # Geometry & Local Imports
@@ -141,6 +141,7 @@ import lakes
 import layer_cut
 import city_roads as CR
 LAYER_LABELS.update(CR.LAYER_LABELS)
+import tile_patterns as TP
 from workers import clear_dem_cache
 
 # Cache for UI map previews
@@ -257,6 +258,27 @@ class _CityFetch(QThread):
             self.failed.emit(self.name, f"{type(e).__name__}: {e}")
             return
         self.done.emit(self.name, data)
+
+
+class _TileBuild(QThread):
+    """Builds a tile design in the background (filling a big page can take several seconds)."""
+    done = pyqtSignal(object, object, int)
+    failed = pyqtSignal(str, int)
+
+    def __init__(self, opts, pw, ph, token):
+        super().__init__()
+        self.args = (opts, pw, ph)
+        self.token = token
+
+    def run(self):
+        try:
+            segs, info = TP.build_tiles(*self.args)
+        except Exception as e:
+            import traceback
+            traceback.print_exc()
+            self.failed.emit(f"{type(e).__name__}: {e}", self.token)
+            return
+        self.done.emit(segs, info, self.token)
 
 
 class _DemPrep(QThread):
@@ -442,7 +464,7 @@ class PlotterApp(QMainWindow):
         self.decor_segments = []          # title / scale bar / north arrow / graticule / frame
         self.decor_masks = []             # data-coord boxes blanked behind the decorations
         self.calibration_mode = False
-        self.mission_mode = False         # True for every paper-space mode (Solar System, Image and City)
+        self.mission_mode = False         # True for every paper-space mode (Solar System, Image, City, Tiles)
         self.image_mode = False
         self.city_mode = False
         self.city_data = None             # loaded city (city_roads.load / download)
@@ -451,6 +473,13 @@ class PlotterApp(QMainWindow):
         self.city_selector = None
         self._city_job = None
         self._city_token = 0             # newest city map (the crowding check runs after it)
+        self.tiles_mode = False
+        self.tile_info = None             # stats and shapes of the last tile design
+        self._tile_pens = {}              # pattern -> {role: pen id} where changed from the default
+        self._tile_sizes = {}             # pattern -> size (mm) where changed from the default
+        self._tile_job = None
+        self._tile_token = 0              # newest tile design asked for
+        self._tile_pending = None         # settings changed during a build: None, or the 'fresh' flag to rebuild with
         self.mission_data = {}
         self.image_path = None
         self.image_rgb = None
@@ -686,6 +715,7 @@ class PlotterApp(QMainWindow):
         self.combo_subject = QComboBox()
         for name, tip in (("Earth", ""), ("Moon", ""), ("Mars", ""),
                           ("City", "Every road of a city from OpenStreetMap (after anvaka/city-roads)"),
+                          ("Tiles", "Spanish tile designs: Alhambra stars and birds, a Gaud\u00ed mosaic, stained glass"),
                           ("Solar System", "Spacecraft trajectories through the solar system (Voyager, Cassini, "
                                            "New Horizons...)"),
                           ("Image", "Trace a logo, drawing or photo into pen outlines (and sticker cut lines)")):
@@ -773,6 +803,7 @@ class PlotterApp(QMainWindow):
         self._build_missions_section(vbox)
         self._build_image_section(vbox)
         self._build_city_section(vbox)
+        self._build_tiles_section(vbox)
 
         # ---------- PAPER ----------
         sec_paper = CollapsibleSection("Paper")
@@ -1582,9 +1613,10 @@ class PlotterApp(QMainWindow):
         self.chk_join.setVisible(not ("Stipp" in strategy or is_hachure or "Squiggle" in strategy))
         self._update_contrast_warning()
         # Solar System mode: mission controls instead of the map / terrain controls
-        solar = planet in ('Solar System', 'Image', 'City')
+        solar = planet in ('Solar System', 'Image', 'City', 'Tiles')
         self.sec_missions.setVisible(planet == 'Solar System')
         self.sec_city.setVisible(planet == 'City')
+        self.sec_tiles.setVisible(planet == 'Tiles')
         self.sec_image.setVisible(planet == 'Image')
         if planet == 'Image':
             self._update_image_controls()
@@ -1594,6 +1626,7 @@ class PlotterApp(QMainWindow):
                   self.sec_advanced):
             w.setVisible(not solar)
         self.lbl_adv_fill.setVisible(not is_hachure)       # auto contrast (and join) only apply then
+        self.chk_deco_frame.setVisible(planet != 'Tiles')      # tile designs have their own border line
         if solar:
             self.lbl_region.setVisible(False)
             self.chk_borders.setVisible(False)
@@ -1603,7 +1636,7 @@ class PlotterApp(QMainWindow):
         if hasattr(self, 'btn_draw'):
             self.btn_draw.setText({'Solar System': "Draw Solar System" if self.is_system_diagram() else "Draw Mission Plot",
                                    'Image': "Place SVG" if self.svg_layers is not None else "Trace Image",
-                                   'City': "Draw City Map"}.get(planet, "Draw Map"))
+                                   'City': "Draw City Map", 'Tiles': "Draw Tiles"}.get(planet, "Draw Map"))
 
     REGION_NONE = "None (Plot Full Selection)"
 
@@ -2549,6 +2582,9 @@ class PlotterApp(QMainWindow):
         if self.image_mode:
             self.start_image_plot(fresh=True)
             return
+        if self.tiles_mode:
+            self.update_tile_plot(fresh=True)
+            return
         if self.city_mode:
             name = self.combo_city.currentText().strip()
             if self.city_data is None or (name and name != self.city_data['meta']['query']):
@@ -2909,6 +2945,9 @@ class PlotterApp(QMainWindow):
         if key.startswith('img:'):                        # image mode: the layer table follows
             self._image_pens[key] = pen_id
             self._fill_image_table()
+        if key.startswith('tile:'):                       # Tiles mode: the pen table follows, and the fill is
+            self._set_tile_pen(key[5:], pen_id)           # redrawn to suit the new pen's width
+            self._fill_tile_table()
         self._cache_stroke_metrics()
         self.render_canvas()
         self.refresh_layer_panel()
@@ -2938,6 +2977,7 @@ class PlotterApp(QMainWindow):
                                      'n': len(self.custom_items)}
         order = ['calibration', 'contours', 'borders', 'ski_runs', 'ski_lifts', 'sites'] + sorted(k for k in groups if k.startswith('fill:')) + \
                 ['frame', 'orbits', 'belt', 'stars', 'trajectory', 'markers', 'labels', 'decor', 'annotations']
+        order += [k for k in groups if k.startswith('tile:')]          # in the pattern's own order
         order += sorted(k for k in groups if k not in order)
         rows = []
         for k in order:
@@ -3476,8 +3516,8 @@ class PlotterApp(QMainWindow):
         if not (np.isfinite(x) and np.isfinite(y)):
             return
         if ax is self.ax_map:
-            if self.mission_mode and self.image_mode:
-                return                             # same as the wheel: the image overview doesn't zoom
+            if self.mission_mode and (self.image_mode or self.tiles_mode):
+                return                             # same as the wheel: these overviews don't zoom
             self._zoom_map_at(x, y, 1.0 / factor)
         else:
             self._zoom_prev_at(x, y, 1.0 / factor)
@@ -4009,6 +4049,9 @@ class PlotterApp(QMainWindow):
         if self.selected_planet() == 'City':
             self._enter_city_mode()
             return
+        if self.selected_planet() == 'Tiles':
+            self._enter_tiles_mode()
+            return
         if self.mission_mode:
             self._leave_mission_mode()
         if self.active_planet != self.selected_planet():
@@ -4230,7 +4273,7 @@ class PlotterApp(QMainWindow):
         nw, nh = (cx[1] - cx[0]) * scale, (cy[1] - cy[0]) * scale
         rx, ry = (cx[1] - x) / (cx[1] - cx[0]), (cy[1] - y) / (cy[1] - cy[0])
         if self.mission_mode:
-            if self.image_mode:
+            if self.image_mode or self.tiles_mode:
                 return
             self.ax_map.set_xlim([x - nw * (1 - rx), x + nw * rx])
             self.ax_map.set_ylim([y - nh * (1 - ry), y + nh * ry])
@@ -4521,6 +4564,7 @@ class PlotterApp(QMainWindow):
                          'rays': self.chk_sys_rays.isChecked(), 'frame': self.chk_sys_frame.isChecked()},
             'image': self._image_state(),
             'city': self._city_state(),
+            'tiles': self._tiles_state(),
             'preview_view': [list(self.ax_prev.get_xlim()), list(self.ax_prev.get_ylim())] if self.has_drawn else None,
         })
         return st
@@ -4554,6 +4598,8 @@ class PlotterApp(QMainWindow):
                 self._apply_image_state(st['image'])
             if st.get('city'):
                 self._apply_city_state(st['city'])
+            if st.get('tiles'):
+                self._apply_tiles_state(st['tiles'])
             self.combo_subject.setCurrentText(planet)
             if self.active_planet != planet:
                 self.switch_planet()
@@ -4617,6 +4663,8 @@ class PlotterApp(QMainWindow):
             self._draw_city_overview()
             if st.get('has_drawn'):
                 self.update_city_plot(fresh=True)
+        if planet == 'Tiles' and st.get('has_drawn'):
+            self.update_tile_plot(fresh=True)
         self.lbl_status.setText("Project loaded.")
 
     def new_project(self):
@@ -4770,6 +4818,8 @@ class PlotterApp(QMainWindow):
         self.rebuild_ink_widgets()
         self._fill_mission_pen_combos()
         self._fill_city_pen_combos()
+        self._fill_tile_table()
+        self.schedule_tile_plot()                      # a pen's width sets how its fill is spaced
         self._fill_mission_table()
         if self.has_drawn and self.sec_fill.is_enabled():
             self.recalc_timer.start(150)
@@ -4997,6 +5047,8 @@ class PlotterApp(QMainWindow):
             self.update_image_plot()
         elif self.city_mode:
             self.update_city_plot()
+        elif self.tiles_mode:
+            self.update_tile_plot()
         else:
             self.update_mission_plot()
 
@@ -5004,6 +5056,7 @@ class PlotterApp(QMainWindow):
         self.mission_mode = True
         self.image_mode = False
         self.city_mode = False
+        self.tiles_mode = False
         self.selector.set_active(True)
         self.active_planet = 'Solar System'
         if self.calibration_mode:
@@ -5030,6 +5083,7 @@ class PlotterApp(QMainWindow):
         self.mission_mode = False
         self.image_mode = False
         self.city_mode = False
+        self.tiles_mode = False
         if self.city_selector is not None:
             self.city_selector.set_active(False)
             self.city_selector = None
@@ -5105,7 +5159,8 @@ class PlotterApp(QMainWindow):
                                               "Check the internet connection and try again.")
 
     def update_mission_plot(self, fresh=False):
-        if not self.mission_mode or self.image_mode or self.city_mode or self._loading or self.calibration_mode:
+        if not self.mission_mode or self.image_mode or self.city_mode or self.tiles_mode or self._loading \
+                or self.calibration_mode:
             return
         if not fresh and not self.has_drawn:
             return
@@ -5623,6 +5678,244 @@ class PlotterApp(QMainWindow):
                 self.lbl_status.setText(f"{st['loaded']} isn't downloaded on this computer - click Load.")
         self.city_rect = st.get('rect')
 
+    # --- TILE DESIGNS (Alhambra star and birds, Gaudi mosaic, stained glass) ---
+    def _build_tiles_section(self, vbox):
+        sec = self.sec_tiles = CollapsibleSection("Tiles")
+        self.combo_tile = QComboBox()
+        for key, p in TP.PATTERNS.items():
+            self.combo_tile.addItem(p['label'], key)
+        self.combo_tile.setToolTip("Alhambra star: woven bands round eight-pointed stars.\n"
+                                   "Alhambra birds: the swirling 'pajarita' tile.\n"
+                                   "Gaud\u00ed mosaic: a flower of broken tile pieces.\n"
+                                   "Stained glass: a round window, cool colours to warm.")
+        sec.add(self._field("Design", self.combo_tile))
+        self.spin_tile_size = QDoubleSpinBox()
+        self.spin_tile_size.setDecimals(1)
+        self.spin_tile_size.setSuffix(" mm")
+        self.spin_tile_size.setKeyboardTracking(False)
+        self.spin_tile_size.setToolTip("Smaller = more pieces and a longer plot. Stars and birds are adjusted slightly "
+                                       "so that whole ones fit across the page.")
+        self.lbl_tile_size = sec.add(self._field("Size", self.spin_tile_size))
+        self.combo_tile_fill = QComboBox()
+        for key, label in TP.FILLS:
+            self.combo_tile_fill.addItem(label, key)
+        self.combo_tile_fill.setToolTip("Solid: overlapping lines, no paper showing. Uses the most ink - try it on a "
+                                        "scrap of the same paper first.\n"
+                                        "Light hatching: spaced lines, less ink and a shorter plot.\n"
+                                        "Outlines only: for colouring in by hand.")
+        sec.add(self._field("Fill", self.combo_tile_fill))
+        self.btn_tile_shuffle = QPushButton("Shuffle pieces")
+        self.btn_tile_shuffle.setToolTip("A new random layout of the pieces and their colours.")
+        self.btn_tile_shuffle.clicked.connect(self.shuffle_tiles)
+        sec.add(self.btn_tile_shuffle)
+        self.tile_seed = 1
+        self.chk_tile_border = QCheckBox("Border line")
+        self.chk_tile_border.setChecked(True)
+        sec.add(self.chk_tile_border)
+        self.table_tiles = QTableWidget(0, 2)
+        self.table_tiles.setHorizontalHeaderLabels(["Part", "Pen"])
+        self.table_tiles.verticalHeader().setVisible(False)
+        self.table_tiles.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
+        hh = self.table_tiles.horizontalHeader()
+        hh.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        hh.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
+        self.table_tiles.setMinimumHeight(270)
+        sec.add(self.table_tiles)
+        self.lbl_tile_info = QLabel("")
+        self.lbl_tile_info.setObjectName("hint")
+        self.lbl_tile_info.setWordWrap(True)
+        sec.add(self.lbl_tile_info)
+
+        self.tile_timer = QTimer()
+        self.tile_timer.setSingleShot(True)
+        self.tile_timer.timeout.connect(lambda: self.update_tile_plot())
+        self.combo_tile.currentIndexChanged.connect(lambda _: self._on_tile_pattern_changed())
+        self.spin_tile_size.valueChanged.connect(self._on_tile_size_changed)
+        self.combo_tile_fill.currentIndexChanged.connect(lambda _: self.schedule_tile_plot())
+        self.chk_tile_border.toggled.connect(lambda _: self.schedule_tile_plot())
+        sec.setVisible(False)
+        vbox.addWidget(sec)
+        self._on_tile_pattern_changed()
+
+    def tile_pattern(self):
+        return self.combo_tile.currentData()
+
+    def _tile_pen(self, role):
+        """The pen for one part of the current design: the user's choice, else its default, else (a pen that
+        is out of stock or deleted) the available pen of the nearest colour."""
+        default = TP.default_pens(self.tile_pattern())[role]
+        stock = dict(self.ink_pens())
+        for pid in (self._tile_pens.get(self.tile_pattern(), {}).get(role), default):
+            if pid in stock:
+                return pid
+        if not stock:
+            return 'base'
+        want = cfg.default_pens()[default]['color']
+        return self._default_image_pen({'key': '', 'color': tuple(int(want[i:i + 2], 16) / 255.0 for i in (1, 3, 5))})
+
+    def _set_tile_pen(self, role, pen_id):
+        self._tile_pens.setdefault(self.tile_pattern(), {})[role] = pen_id
+        self.schedule_tile_plot()
+
+    def _fill_tile_table(self):
+        t = self.table_tiles
+        roles = TP.PATTERNS[self.tile_pattern()]['roles']
+        t.setRowCount(0)
+        for r, (role, label, _) in enumerate(roles):
+            t.insertRow(r)
+            it = QTableWidgetItem(label)
+            it.setFlags(Qt.ItemFlag.ItemIsEnabled)
+            t.setItem(r, 0, it)
+            cb = SwatchCombo()
+            cb.setFixedWidth(48)
+            cb.view().setMinimumWidth(200)
+            self._add_pen_items(cb, sorted(self.ink_pens(), key=lambda kv: ink_lightness(kv[1]['color'])))
+            cb.setCurrentIndex(max(0, cb.findData(self._tile_pen(role))))
+            cb.setToolTip("Pen: " + self.pens.get(cb.currentData(), {}).get('name', ''))
+            cb.currentIndexChanged.connect(lambda _, k=role, c=cb: (
+                self._set_tile_pen(k, c.currentData()),
+                c.setToolTip("Pen: " + self.pens.get(c.currentData(), {}).get('name', ''))))
+            t.setCellWidget(r, 1, cb)
+
+    def _on_tile_pattern_changed(self):
+        key = self.tile_pattern()
+        p = TP.PATTERNS[key]
+        label, lo, hi, default = p['size']
+        self.lbl_tile_size.findChild(QLabel, "fieldLabel").setText(label)
+        self.spin_tile_size.blockSignals(True)
+        self.spin_tile_size.setRange(lo, hi)
+        self.spin_tile_size.setSingleStep(5.0 if hi > 40 else 0.5)
+        self.spin_tile_size.setValue(self._tile_sizes.get(key, default))
+        self.spin_tile_size.blockSignals(False)
+        self.btn_tile_shuffle.setVisible(p['random'])
+        self._fill_tile_table()
+        self.schedule_tile_plot()
+
+    def _on_tile_size_changed(self, v):
+        self._tile_sizes[self.tile_pattern()] = v
+        self.schedule_tile_plot()
+
+    def shuffle_tiles(self):
+        self.tile_seed += 1
+        self.schedule_tile_plot()
+
+    def schedule_tile_plot(self):
+        if self.tiles_mode and self.has_drawn and not self._loading:
+            self.tile_timer.start(250)
+
+    def tile_options(self):
+        pens = {role: self._tile_pen(role) for role, _, _ in TP.PATTERNS[self.tile_pattern()]['roles']}
+        return {'pattern': self.tile_pattern(), 'size': self.spin_tile_size.value(), 'seed': self.tile_seed,
+                'fill': self.combo_tile_fill.currentData(), 'border': self.chk_tile_border.isChecked(),
+                'pens': pens, 'widths': {role: float(self.pens[pid]['width']) for role, pid in pens.items()}}
+
+    def _enter_tiles_mode(self):
+        self._enter_mission_mode()                     # shared paper-space setup
+        self.tiles_mode = True
+        self.active_planet = 'Tiles'
+        self.selector.set_active(False)                # nothing to select on the overview
+        self.context_ui_update()
+        self._fill_tile_table()
+        self._draw_tile_overview()
+        self.lbl_status.setText("Tiles: pick a design in the Tiles section.")
+        if not self._loading:
+            self.update_tile_plot(fresh=True)
+
+    def _draw_tile_overview(self):
+        """Source-map panel in Tiles mode: the design as flat colours, without the pen strokes."""
+        ax = self.ax_map
+        ax.clear()
+        style_axes(self.fig_map, ax)
+        ax.set_facecolor(self.current_paper_color())
+        if self.tile_info is not None:
+            pens = self.tile_info['pens']
+            for role, colour in ((r, self.pens.get(p, self.pens['base'])['color']) for r, p in pens.items()):
+                polys = [np.asarray(p.exterior.coords) for k, p in self.tile_info['shapes'] if k == role]
+                if polys:
+                    ax.add_collection(PolyCollection(polys, facecolors=colour, edgecolors='none'))
+            ax.set_xlim(0, self.pw)
+            ax.set_ylim(-self.ph / 2.0, self.ph / 2.0)
+            ax.set_aspect('equal')
+            ax.set_title(TP.PATTERNS[self.tile_info['pattern']]['label'], fontsize=8, color='#8A93A8')
+        ax.set_xticks([])
+        ax.set_yticks([])
+        self.canvas_map.draw_idle()
+
+    def update_tile_plot(self, fresh=False):
+        if not self.tiles_mode or self._loading or self.calibration_mode:
+            return
+        if not fresh and not self.has_drawn and self._tile_job is None:
+            return
+        self.tile_timer.stop()
+        if self._tile_job is not None:                 # rebuild with the newest settings when this one ends
+            self._tile_pending = fresh or bool(self._tile_pending)
+            return
+        self._tile_token += 1
+        opts = self.tile_options()
+        self.progress_bar.setVisible(True)
+        self.lbl_status.setText("Drawing tiles\u2026")
+        job = self._tile_job = _TileBuild(opts, self.pw, self.ph, self._tile_token)
+        job.done.connect(lambda segs, info, tok, o=opts, f=fresh: self._on_tiles_ready(segs, info, tok, o, f))
+        job.failed.connect(self._on_tiles_failed)
+        self._workers.add(job)
+        job.finished.connect(lambda j=job: self._workers.discard(j))
+        job.start()
+
+    def _tile_job_over(self, fresh):
+        """True if the finished design is still wanted (still in Tiles mode, nothing changed meanwhile)."""
+        self._tile_job = None
+        self.progress_bar.setVisible(False)
+        pending, self._tile_pending = self._tile_pending, None
+        if not self.tiles_mode or self.calibration_mode:
+            return False
+        if pending is not None:
+            self.update_tile_plot(fresh=fresh or pending or not self.has_drawn)
+            return False
+        return True
+
+    def _on_tiles_ready(self, segs, info, token, opts, fresh):
+        if not self._tile_job_over(fresh):
+            return
+        self.tile_info = dict(info, pattern=opts['pattern'], pens=opts['pens'])
+        LAYER_LABELS.update(TP.layer_labels(opts['pattern']))      # designs share some keys ('tile:line')
+        self.current_view_extent = [0.0, self.pw, -self.ph / 2.0, self.ph / 2.0]
+        self.map_segments = segs
+        self.decor_segments, self.decor_masks = [], []
+        self.dem_segments = list(segs)
+        fresh = fresh or not self.has_drawn
+        self.has_drawn = True
+        if fresh:
+            self.custom_items = []
+            self.ax_prev.set_xlim(0.0, 1.0)
+            self.ax_prev.set_ylim(0.0, 1.0)
+        self._cache_stroke_metrics()
+        self.render_canvas()
+        self.refresh_layer_panel()
+        self._draw_tile_overview()
+        name = TP.PATTERNS[opts['pattern']]
+        n_pens = len({s['pen_id'] for s in segs})
+        self.lbl_tile_info.setText(f"{name['size'][0]} {info['size_mm']:.1f} mm \u00b7 {n_pens} pens \u00b7 "
+                                   f"{info['n_strokes']:,} strokes \u00b7 {info['ink_m']:.1f} m of ink.")
+        self.lbl_status.setText(f"Tiles: {name['label']} ({info['n_strokes']:,} strokes).")
+
+    def _on_tiles_failed(self, msg, token):
+        if self._tile_job_over(False):
+            self.lbl_status.setText(f"Tile design failed: {msg}")
+
+    def _tiles_state(self):
+        return {'pattern': self.tile_pattern(), 'sizes': dict(self._tile_sizes), 'seed': self.tile_seed,
+                'fill': self.combo_tile_fill.currentData(), 'border': self.chk_tile_border.isChecked(),
+                'pens': {k: dict(v) for k, v in self._tile_pens.items()}}
+
+    def _apply_tiles_state(self, st):
+        self._tile_sizes = {k: float(v) for k, v in (st.get('sizes') or {}).items() if k in TP.PATTERNS}
+        self._tile_pens = {k: dict(v) for k, v in (st.get('pens') or {}).items() if k in TP.PATTERNS}
+        self.tile_seed = int(st.get('seed', 1))
+        self.combo_tile_fill.setCurrentIndex(max(0, self.combo_tile_fill.findData(st.get('fill', 'solid'))))
+        self.chk_tile_border.setChecked(bool(st.get('border', True)))
+        self.combo_tile.setCurrentIndex(max(0, self.combo_tile.findData(st.get('pattern'))))
+        self._on_tile_pattern_changed()
+
     # --- IMAGE TRACING (logos, drawings, photos -> outlines / sticker cut lines) ---
     def _build_image_section(self, vbox):
         sec = self.sec_image = CollapsibleSection("Image")
@@ -6088,7 +6381,7 @@ class PlotterApp(QMainWindow):
         lines, fine, one_way = [], [], []
         for item in getattr(self, 'dem_segments', []):
             if item.get('pen_id') == p_id and self.is_visible(item):
-                if item.get('layer') in self.FINE_LAYERS or str(item.get('layer', '')).startswith('img:'):
+                if item.get('layer') in self.FINE_LAYERS or str(item.get('layer', '')).startswith(('img:', 'tile:')):
                     fine.append(np.asarray(item['seg']))         # furniture / labels are never blanked
                 elif item.get('type') == 'stipple':
                     lines.append(np.asarray(item['seg']))
