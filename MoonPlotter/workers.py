@@ -15,6 +15,7 @@ from contour_engine import generate_contours, auto_contour_interval
 from hatch_engine import generate_hatches, srgb_to_linear, linear_to_srgb
 from sites import site_segments
 from regions import UNIT_MULT
+import property_lines
 import ski
 
 COLOR_PX_PER_MM = 4.0      # colour map resolution requested for hatching (0.25 mm / px)
@@ -310,6 +311,11 @@ class RenderWorker(QThread):
                 data = ski.load(self.params['ski_resort'], progress=self.progress.emit)
                 segments += ski.segments(data, extent, float(self.params.get('paper_w_mm', 100.0)),
                                          float(self.params.get('paper_h_mm', 100.0)), self.params.get('ski_opts') or {})
+
+            # ---------------- Property boundary (county parcel outline) ----------------
+            if self.params.get('properties') and not self.params.get('circle_mode'):
+                segments += property_lines.segments(self.params['properties'], extent,
+                                                    self.params.get('property_pen') or 'pen_1')
 
             result['segments'] = segments
             self.result_ready.emit(result)

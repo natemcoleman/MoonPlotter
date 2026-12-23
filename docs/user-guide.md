@@ -62,6 +62,9 @@ Other source options:
   difficulty** puts green / blue / black / double-black runs on matching pens when you have them in stock.
   The first time you pick a resort, the app also fetches 30 m elevation for the area around it (needs an
   internet connection once). See [Data sources](data-sources.md#ski-resorts).
+- **Property boundary**: when the selection covers a property you have saved, a **Show** tick box and a pen
+  appear here. Tick it to draw the outline over the map on its own layer. The choice is saved with the
+  project. To add a property, see [Data sources](data-sources.md#property-boundaries).
 - **Circle mode (whole hemisphere)**: plots a full disc of the globe. Drag on the map to turn it. Fills
   on a globe always cover the whole disc: bright areas (ice caps, deserts, lunar highlands) and gaps in
   the colour map get the lightest level of ink instead of being left white, and neighbouring inks overlap
