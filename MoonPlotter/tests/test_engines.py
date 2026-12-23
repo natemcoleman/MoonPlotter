@@ -684,6 +684,78 @@ def test_city_water_area_from_cropped_outline():
     assert w is not None and abs(w.area - 2000.0) < 1.0
 
 
+# ----------------------------------------------------------------------------------------------------------
+# Tile designs (tile_patterns.py)
+# ----------------------------------------------------------------------------------------------------------
+def _tiles(pattern, pw=100.0, ph=100.0, fill='solid', width=None, **kw):
+    import tile_patterns as TP
+    from config import default_pens
+    pens = TP.default_pens(pattern)
+    widths = {r: width or default_pens()[p]['width'] for r, p in pens.items()}
+    opts = dict(pattern=pattern, size=TP.PATTERNS[pattern]['size'][3], seed=1, fill=fill, border=True,
+                pens=pens, widths=widths)
+    opts.update(kw)
+    return TP.build_tiles(opts, pw, ph) + (opts,)
+
+
+def test_tiles_stay_on_the_page():
+    import tile_patterns as TP
+    for pattern in TP.PATTERNS:
+        for pw, ph in ((100.0, 100.0), (152.4, 101.6), (80.0, 120.0)):
+            segs, info, opts = _tiles(pattern, pw, ph)
+            xy = np.concatenate([s['seg'] for s in segs])
+            m = TP.MARGIN_MM - 1e-6
+            assert xy[:, 0].min() >= m and xy[:, 0].max() <= pw - m, (pattern, pw, ph)
+            assert abs(xy[:, 1]).max() <= ph / 2 - m, (pattern, pw, ph)
+            assert all(len(s['seg']) >= 2 and np.isfinite(s['seg']).all() for s in segs)
+            assert {s['pen_id'] for s in segs} <= set(opts['pens'].values())
+            assert info['n_strokes'] == len(segs) > 20
+
+
+def test_tiles_solid_fill_leaves_no_gaps():
+    """Every coloured shape is inked all over, also when the pen writes thinner than its nominal width."""
+    import tile_patterns as TP
+    from shapely.ops import unary_union
+    for pattern in TP.PATTERNS:
+        for width in (0.38, 0.7):
+            segs, info, _ = _tiles(pattern, width=width)
+            for share in (1.0, TP.THIN_PEN):
+                inked = unary_union([TP.ink([s['seg'] for s in segs], width * share)])
+                worst = 0.0
+                for _, shape in info['shapes']:
+                    for p in TP.reachable(shape, width):
+                        gaps = p.buffer(width * share / 2 - 0.02).difference(inked)
+                        worst = max([worst] + [g.area for g in TP._polys(gaps)])
+                assert worst <= TP.MIN_GAP_MM2 + 1e-6, (pattern, width, share, worst)
+
+
+def test_tiles_fill_keeps_inside_the_shape():
+    import tile_patterns as TP
+    from shapely.geometry import box, Point
+    shape = box(0, 0, 12, 8).difference(Point(6, 4).buffer(2))
+    for width in (0.38, 0.7):
+        for style in ('solid', 'light', 'none'):
+            inked = TP.ink(TP.fill_shape(shape, width, 30.0, style), width)
+            assert inked.difference(shape.buffer(0.03)).area < 1e-6, (width, style)
+    solid, light, none = (sum(TP._length(l) for l in TP.fill_shape(shape, 0.7, 30.0, s)) for s in ('solid', 'light', 'none'))
+    assert solid > light > none
+
+
+def test_tiles_star_bands_alternate():
+    """Band outlines: two strokes per crossing, so each band goes over and under in turn, and none is a stray dot."""
+    segs, _, _ = _tiles('star', 150.0, 150.0, fill='none', border=False)
+    line = [s['seg'] for s in segs if s['layer'] == 'tile:line']
+    whole = [l for l in line if abs(l - [75.0, 0.0]).max() < 60.0]
+    lengths = np.array([np.hypot(*np.diff(l, axis=0).T).sum() for l in whole])
+    assert len(whole) > 200 and lengths.min() > 4.0
+
+
+def test_tiles_shuffle_is_repeatable():
+    a, b, c = (_tiles('mosaic', fill='none', seed=s)[0] for s in (3, 3, 4))
+    assert len(a) == len(b) and all(np.array_equal(x['seg'], y['seg']) for x, y in zip(a, b))
+    assert len(a) != len(c) or not np.array_equal(a[0]['seg'], c[0]['seg'])
+
+
 if __name__ == '__main__':
     failed = 0
     tests = [(n, f) for n, f in sorted(globals().items()) if n.startswith('test_') and callable(f)]

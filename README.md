@@ -1,7 +1,7 @@
 # Topo Plotter Studio (Cartographer Edition)
 
 A desktop app that turns elevation data and colour maps of the **Earth, Moon and Mars**, the roads of a
-**city**, spacecraft trajectories through the **Solar System**, and your own **images** into multi-pen G-code
+**city**, spacecraft trajectories through the **Solar System**, **Spanish tile designs**, and your own **images** into multi-pen G-code
 for a **pen plotter**. It was built for a Creality Ender 3 converted to hold a pen (Marlin firmware), but the
 output is plain G-code and SVG, so it can be adapted to other machines.
 
@@ -43,6 +43,8 @@ path from NASA JPL data.</sub></p>
   [city-roads](https://github.com/anvaka/city-roads): clip to the city boundary or a rectangle, choose the
   smallest road type, use a thick pen for major roads and a thin one for the rest (or one pen), and add
   water, rivers, railways and parks. A crowding check shows where lines would merge at your pen width.
+- **Tile designs.** Patterns in the style of the Alhambra's tilework and Gaudí's broken-tile mosaics and stained
+  glass, filled solid with your pens: choose the design, tile size and a pen for every part.
 - **Layered cut-outs.** Turn a map into stacked cardstock: each height band is cut out with the drag
   knife, marked with where the next layer goes, and packed onto as few card sheets as possible.
 - **Large plots on several pages.** Split a map across a grid of sheets, with an optional gap between the
@@ -108,6 +110,7 @@ time)** makes large areas and circle mode load several times faster. The
 | [Data sources](docs/data-sources.md) | Files the app expects, where to download them, regional fetch and GeoTIFF import, licences |
 | [Solar System mode](docs/solar-system.md) | Mission plots from JPL Horizons: choosing missions, pens and styles, offline caching |
 | [City road maps](docs/city-maps.md) | City mode: loading a city, road types, pens, extras, crowding |
+| [Tile designs](docs/tiles.md) | Tiles mode: Alhambra stars and birds, Gaudí mosaic, stained glass; fills, pens, ink |
 | [Image tracing](docs/image-tracing.md) | Logos, clip-art and photos to outlines; hatch fill; sticker cut lines |
 | [Development](docs/development.md) | Code layout, how a render and an export flow, tests, conventions |
 | [Architecture](docs/architecture.md) | Which file holds which feature: a map of the code for people and AI assistants |

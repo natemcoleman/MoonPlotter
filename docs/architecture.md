@@ -30,7 +30,7 @@ start-up. Line numbers are approximate and drift as the code changes; search for
 `{'type', 'layer', 'seg' (n×2 array), 'level', 'pen_id'}`.
 
 - **Map modes** (Earth, Moon, Mars): `seg` is in lon/lat.
-- **Paper modes** (Solar System, Image, City, calibration sheet): `seg` is in paper mm, with the frame
+- **Paper modes** (Solar System, Image, City, Tiles, calibration sheet): `seg` is in paper mm, with the frame
   `[0, pw, -ph/2, ph/2]`.
 
 `layer` decides the Layers-panel row (`LAYER_LABELS` in `main.py`). `pen_id` decides the pen, G-code file and
@@ -44,13 +44,14 @@ preview colour.
 | Solar System | `mission_mode` | `mission_plot.build_mission_plot`, `system_diagram.build_system_diagram` | Missions download in `_MissionFetch` |
 | Image | `mission_mode and image_mode` | `image_trace.trace_image`, `svg_import.fit_layers` | Tracing in `_ImageTrace` |
 | City | `mission_mode and city_mode` | `city_roads.build_city_map` | Download in `_CityFetch` |
+| Tiles | `mission_mode and tiles_mode` | `tile_patterns.build_tiles` | Built in `_TileBuild` |
 | Calibration sheet | `calibration_mode` | `calibration.build_calibration_sheet` | Tools › Pens › Calibration sheet |
 
 ## 2. Feature → file index
 
 | Feature (as the user sees it) | Main code | Supporting code |
 |---|---|---|
-| Choosing Earth / Moon / Mars / City / Solar System / Image | `main.py` `switch_planet`, `context_ui_update` | `config.DATA_FILES` |
+| Choosing Earth / Moon / Mars / City / Tiles / Solar System / Image | `main.py` `switch_planet`, `context_ui_update` | `config.DATA_FILES` |
 | Source map: selecting an area, zoom, pan, circle (globe) mode | `main.py` sections "MAP LOGIC", `on_select`, `process_selection`, `AspectRectangleSelector`, `toggle_circle_mode` | |
 | Map-scale presets ("1 mile wide" frames) | `main.py` "MAP SCALE PRESETS" (`apply_scale_preset`, `frame_scale_at`) | `config.SCALE_PRESETS` |
 | Clip to region (states, countries, lakes, ski resorts) | `main.py` `on_region_changed`, `_fill_region_combo` | `contour_engine` (Natural Earth borders), `lakes.py`, `ski.py` |
@@ -86,6 +87,7 @@ preview colour.
 | Image tracing (logos, photos) and sticker cut lines | `image_trace.py` | `main.py` "IMAGE TRACING", `_ImageTrace` |
 | SVG import (multi-layer Inkscape files) | `svg_import.py` | Image mode |
 | **City road maps** (OpenStreetMap, after city-roads) | `city_roads.py` (download, cache, clip, road classes, joining, crowding, title) | `main.py` "CITY ROAD MAPS" (`_build_city_section`, `load_city`, `update_city_plot`, `_draw_city_overview`, `_draw_city_overlay`), `_CityFetch`, `cities/` cache |
+| **Tile designs** (Alhambra star and birds, Gaudí mosaic, stained glass) | `tile_patterns.py` (geometry, solid fill, default pens) | `main.py` "TILE DESIGNS" (`_build_tiles_section`, `update_tile_plot`, `_draw_tile_overview`), `_TileBuild` |
 | Trackpad scroll / pinch | `main.py` `_TrackpadNav`, "TRACKPAD NAVIGATION" | |
 | Hide / show the source map and layers panes | `main.py` "HIDEABLE PANELS" | `ui_widgets.LayerPanel.hide_requested` |
 | Look and feel | `theme.py`, `ui_widgets.py` | |
@@ -121,12 +123,13 @@ preview colour.
 | `image_trace.py` | Image → line art (colour reduction, outlines, hatch fill, edges, cut line) |
 | `svg_import.py` | Multi-layer SVG import for Image mode |
 | `city_roads.py` | City road maps: Nominatim boundary lookup, tiled Overpass download, `cities/*.npz` cache, local-metre projection, road classes, clipping (boundary or rectangle), joining pieces into long strokes, crowding measure, title. No Qt. |
+| `tile_patterns.py` | Tile designs: band, arc and broken-piece geometry, solid fill with touch-up strokes, parts and default pens. No Qt. |
 | `project_io.py` | Project files, presets, colourways, favourites (JSON) |
 | `ui_widgets.py` | `CollapsibleSection`, `LayerPanel`, `SwatchCombo`, `WheelGuard`, `swatch_icon` |
 | `theme.py` | Qt style sheet and matplotlib axes styling |
 | `geometry_utils.py` | Small helpers (Chaikin smoothing, orthographic projection) used by `contour_engine` and `sites` |
 | `svg_plotter.py` | An older stand-alone SVG-to-G-code window. Nothing in the main app imports it. |
-| `tests/test_engines.py` | Engine tests (no GUI): G-code safety, contours, hatching, missions, tracing, cut-outs, calibration, city maps. Run the file directly. |
+| `tests/test_engines.py` | Engine tests (no GUI): G-code safety, contours, hatching, missions, tracing, cut-outs, calibration, city maps, tile designs. Run the file directly. |
 | `tools/` | One-off data scripts (`make_tahoe.py`, `utm.py`) |
 
 ### `main.py` sections (search for these headings)
@@ -149,6 +152,7 @@ preview colour.
 | `PENS / CALIBRATION / DATA` | Dialog launchers |
 | (missions block) | Solar System mode |
 | `CITY ROAD MAPS` | City mode |
+| `TILE DESIGNS` | Tiles mode (not `TILES`, which is multi-page plots) |
 | `IMAGE TRACING` | Image mode |
 | `EXPORT PIPELINES` | SVG / G-code export |
 

@@ -26,6 +26,9 @@ _Last updated: 25 Nov 2026_
   - circle mode is unsupported;
   - the map must fit inside the sheet with about 10 mm to spare.
 - The Solar System diagram is laid out for landscape only.
+- SVG import: vpype takes a layer's number from the first digit in its Inkscape name, so layers named after pens
+  ("Thick Blue G2", "Thick Red G2") all merge into layer 2. Starting each name with its own number avoids it.
+- Tile designs: solid gel-ink fill hasn't been plotted yet (smearing and paper wrinkling unknown).
 - Pane visibility isn't remembered between sessions.
 - Time estimate: the per-stroke Z cost assumes lift and drop happen at `Z_MAX_FEED`. Recheck it against a
   real plot after calibration.
