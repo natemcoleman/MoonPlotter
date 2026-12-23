@@ -32,6 +32,7 @@ to it on start-up, so the app can be launched from anywhere.
 | `ui_widgets.py`, `theme.py` | Reusable widgets (collapsible sections, layer panel, swatch combo box, wheel guard) and the Qt style sheet |
 | `lakes.py` | Lake bathymetry regions (`config.LAKES`): the Tahoe survey raster, and modelled lake beds for Jenny and Jackson Lake built from OpenStreetMap shorelines |
 | `ski.py` | Ski resort runs and lifts from OpenStreetMap (Overpass), cached in `ski_resorts/` |
+| `property_lines.py` | Property boundary overlay from `projects/*.property.json` (written by `tools/fetch_parcel.py`). No Qt. |
 | `svg_import.py` | Multi-layer SVG import, scaled and centred on the paper |
 | `city_roads.py` | City road maps from OpenStreetMap: city lookup, tiled download and cache, road classes, clipping, joining pieces into long strokes, crowding check. No Qt. |
 | `system_diagram.py` | The poster-style all-planets Solar System diagram |

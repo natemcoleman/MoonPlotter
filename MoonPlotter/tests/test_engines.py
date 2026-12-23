@@ -277,6 +277,41 @@ def test_sites():
     assert segs and all(s['layer'] == 'sites' for s in segs)
 
 
+def test_property_boundary():
+    """Boundary files load, bad ones are skipped, and strokes are closed and clipped to the view."""
+    import json
+    import property_lines as PL
+    ring = [[1.0, 1.0], [3.0, 1.0], [3.0, 3.0], [1.0, 3.0]]                  # not closed in the file
+    with tempfile.TemporaryDirectory() as d:
+        with open(os.path.join(d, "a" + PL.SUFFIX), 'w') as f:
+            json.dump({'name': 'Testfield', 'rings': [ring]}, f)
+        with open(os.path.join(d, "bad" + PL.SUFFIX), 'w') as f:
+            f.write("{")
+        props = PL.load_all(d)
+    assert [p['name'] for p in props] == ['Testfield']
+    assert PL.in_view(props, [0, 2, 0, 2]) and not PL.in_view(props, [5, 6, 5, 6]) and not PL.in_view(props, None)
+    whole = PL.segments(props, [0, 10, 0, 10], 'red_038')
+    assert len(whole) == 1 and np.array_equal(whole[0]['seg'][0], whole[0]['seg'][-1])
+    assert whole[0]['layer'] == 'property' and whole[0]['pen_id'] == 'red_038'
+    part = PL.segments(props, [0, 2, 0, 10], 'red_038')                      # right half is off the paper
+    assert len(part) == 1 and part[0]['seg'][:, 0].max() == 2.0              # one stroke, no edge line
+    assert abs(np.hypot(*np.diff(part[0]['seg'], axis=0).T).sum() - 4.0) < 1e-9
+
+
+def test_fetch_parcel_reply():
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "tools"))
+    import fetch_parcel as FP
+    ring = [[0, 0], [1, 0], [1, 1], [0, 0]]
+    assert FP.parse({'features': [{'geometry': {'rings': [ring]}}]}) == [ring]
+    assert "outFields" not in FP.parcel_url("https://x/FeatureServer/0", 1.5, -2.5)      # no owner details
+    for bad in ({'error': {'message': 'no'}}, {'features': []}):
+        try:
+            FP.parse(bad)
+        except ValueError:
+            continue
+        raise AssertionError("bad reply accepted")
+
+
 # ---------------------------------------------------------------- regions / projects
 def test_regions_helpers():
     u = regions.copernicus_tile_url("https://x", 39, -121)

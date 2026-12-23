@@ -73,7 +73,7 @@ LAYER_LABELS = {'contours': 'Contours', 'borders': 'Borders & outlines', 'sites'
                 'belt': 'Asteroid belt', 'labels': 'Labels & title', 'stars': 'Background stars',
                 'frame': 'Frame',
                 'annotations': 'Text & drawn lines', 'img:cut': 'Sticker cut line',
-                'ski_runs': 'Ski runs', 'ski_lifts': 'Ski lifts'}
+                'ski_runs': 'Ski runs', 'ski_lifts': 'Ski lifts', 'property': 'Property boundary'}
 
 # Rough plotter model for the live time estimate (matches the G-code writer / estimator):
 DRAW_FEED = 1500.0      # mm/min (G1)
@@ -135,6 +135,7 @@ except ImportError:
 import contour_engine as CE
 from contour_engine import NATURAL_EARTH_DIR, NATURAL_EARTH_FILES
 import dem_prep
+import property_lines
 import ski
 import svg_import
 import lakes
@@ -741,6 +742,21 @@ class PlotterApp(QMainWindow):
             "Ski resort overlay", self.widget_ski,
             "Lifts and runs: \u00a9 OpenStreetMap contributors (ODbL). Downloaded once, kept in ski_resorts/."))
         self.widget_ski_field.setVisible(False)
+
+        # Property boundary overlay (shown when the selection covers a projects/*.property.json outline)
+        self.widget_property = QWidget()
+        gp = QGridLayout(self.widget_property)
+        gp.setContentsMargins(0, 0, 0, 0)
+        self.chk_property = QCheckBox("Show")
+        self.chk_property.toggled.connect(self.trigger_recalc)
+        self.combo_property_pen = QComboBox()
+        self.combo_property_pen.currentIndexChanged.connect(lambda _: self.trigger_recalc())
+        gp.addWidget(self.chk_property, 0, 0)
+        gp.addWidget(self.combo_property_pen, 1, 0)         # below: the property's name can be long
+        self.widget_property_field = sec_src.add(self._field(
+            "Property boundary", self.widget_property,
+            "County parcel outline: good for a map, not a legal survey."))
+        self.widget_property_field.setVisible(False)
 
         self.combo_scale = QComboBox()
         self.combo_scale.addItem("Free (drag any area)")
@@ -1564,6 +1580,7 @@ class PlotterApp(QMainWindow):
 
         self.lbl_region.setVisible(is_earth)
         self.widget_ski_field.setVisible(is_earth and self.selected_resort() is not None)
+        self._update_property_field()
         self.chk_borders.setVisible(is_earth)
         self.chk_plot_borders.setVisible(is_earth)
         self.chk_blue_water.setVisible(is_earth)
@@ -1843,7 +1860,8 @@ class PlotterApp(QMainWindow):
                 'mono_pen': self.combo_mono_pen, 'deco_pen': self.combo_deco_pen,
                 'mission_pen_labels': self.combo_mpen_labels, 'mission_pen_orbits': self.combo_mpen_orbits,
                 'mission_pen_belt': self.combo_mpen_belt,
-                'ski_run_pen': self.combo_ski_run_pen, 'ski_lift_pen': self.combo_ski_lift_pen}
+                'ski_run_pen': self.combo_ski_run_pen, 'ski_lift_pen': self.combo_ski_lift_pen,
+                'property_pen': self.combo_property_pen}
 
     def current_colorway(self):
         out = {'paper_color': self.current_paper_color()}
@@ -2499,6 +2517,8 @@ class PlotterApp(QMainWindow):
             'fixed_interval': self.scale_preset() is not None or self.interval_manual,
             'ski_resort': self.selected_resort() if self.active_planet == 'Earth' else None,
             'ski_opts': self.ski_options(),
+            'properties': self.properties_in_view() if self.chk_property.isChecked() else [],
+            'property_pen': self.combo_property_pen.currentData() or 'pen_1',
             'tanaka': self.chk_tanaka.isChecked(),
             'fill_source': self.combo_source.currentText(),
             'fill_inks': 'color' if self.combo_inks.currentText() == "Color separation" else 'mono',
@@ -2756,6 +2776,7 @@ class PlotterApp(QMainWindow):
         if hasattr(self, 'combo_ski_run_pen'):
             self._fill_pen_combo(self.combo_ski_run_pen, 'base')
             self._fill_pen_combo(self.combo_ski_lift_pen, 'red_038')
+            self._fill_pen_combo(self.combo_property_pen, 'red_038')
         self._update_ink_count()
         self._update_contrast_warning()
 
@@ -2936,7 +2957,7 @@ class PlotterApp(QMainWindow):
         if self.custom_items:
             groups['annotations'] = {'pens': list(dict.fromkeys(i['pen_id'] for i in self.custom_items)),
                                      'n': len(self.custom_items)}
-        order = ['calibration', 'contours', 'borders', 'ski_runs', 'ski_lifts', 'sites'] + sorted(k for k in groups if k.startswith('fill:')) + \
+        order = ['calibration', 'contours', 'borders', 'ski_runs', 'ski_lifts', 'property', 'sites'] + sorted(k for k in groups if k.startswith('fill:')) + \
                 ['frame', 'orbits', 'belt', 'stars', 'trajectory', 'markers', 'labels', 'decor', 'annotations']
         order += sorted(k for k in groups if k not in order)
         rows = []
@@ -3939,6 +3960,17 @@ class PlotterApp(QMainWindow):
         QMessageBox.warning(self, "Ski resort", f"Could not load {resort}:\n\n{msg}\n\nCheck the internet "
                                                 "connection and pick the resort again.")
 
+    def properties_in_view(self):
+        """Saved property boundaries (projects/*.property.json) that the current Earth selection covers."""
+        if self.active_planet != 'Earth' or self.chk_circle.isChecked():
+            return []
+        return property_lines.in_view(property_lines.load_all(PROJECTS_DIR), self.current_view_extent)
+
+    def _update_property_field(self):
+        props = self.properties_in_view()
+        self.widget_property_field.setVisible(bool(props))
+        self.chk_property.setText("Show " + ", ".join(p['name'] for p in props).replace('&', '&&'))
+
     def ski_options(self):
         def pen_if_ok(pid):
             pen = self.pens.get(pid)
@@ -4282,6 +4314,7 @@ class PlotterApp(QMainWindow):
         ex1, ex2 = cx - pad_geo_w / 2, cx + pad_geo_w / 2
         ey1, ey2 = cy - pad_geo_h / 2, cy + pad_geo_h / 2
         self.current_view_extent = [ex1, ex2, ey1, ey2]
+        self._update_property_field()
         if self.selector.get_visible() and not self.mission_mode:
             self.selector.extents = (ex1, ex2, ey1, ey2)      # the box shows exactly what will be plotted
         self._render_token += 1
@@ -4394,6 +4427,7 @@ class PlotterApp(QMainWindow):
             'cut_min': (self.spin_cut_min, 'value'), 'cut_pen': (self.combo_cut_pen, 'data'),
             'cut_colours': (self.chk_cut_colours, 'check'), 'cut_colour_every': (self.spin_cut_colour_every, 'value'),
             'ski_run_pen': (self.combo_ski_run_pen, 'data'), 'ski_lift_pen': (self.combo_ski_lift_pen, 'data'),
+            'property_on': (self.chk_property, 'check'), 'property_pen': (self.combo_property_pen, 'data'),
         }
 
     def _get_widget_state(self):

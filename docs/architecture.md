@@ -63,6 +63,7 @@ preview colour.
 | Globe full-disc fill (no white gaps) | `hatch_engine.py` `_DiscFloorRaster`, `_extend_runs`, `_earth_land_ocean_separate` | |
 | Points of interest (landing sites, landmarks) | `sites.py` | `main.py` "POINTS OF INTEREST" |
 | Ski resorts (runs and lifts over contours) | `ski.py` | `main.py` `_SkiFetch`, `start_ski_fetch`, `ski_options` |
+| Property boundaries (county parcel outlines) | `property_lines.py` | `main.py` `properties_in_view`, `tools/fetch_parcel.py` |
 | Lake bathymetry (Tahoe survey; Jenny and Jackson modelled) | `lakes.py` | `config.LAKES`, `tools/make_tahoe.py`, `main.py` `_LakeBuild` |
 | Map furniture: title, scale bar, north arrow, graticule, frame | `decorations.py` `build_decorations` | `stroke_font.py` (Hershey lettering), `main.py` "MAP FURNITURE" |
 | Text masks (contours blanked behind labels) | `decorations.py` (masks), `main.py` `_text_mask_boxes`, `_mask_line` | |
@@ -113,6 +114,7 @@ preview colour.
 | `net.py` | `fetch_bytes`: urllib → truststore → curl.exe → PowerShell fallbacks |
 | `sites.py` | Points of interest per body, and their marker / label strokes |
 | `ski.py` | Ski resorts from OpenStreetMap: download, cache (`ski_resorts/`), boundary filter, run / lift strokes |
+| `property_lines.py` | Property boundaries: reads `projects/*.property.json`, clips the outlines to the view |
 | `lakes.py` | Lake bathymetry regions: shoreline download and the modelled lake beds (`lakes/`) |
 | `layer_cut.py` | Layered cut-outs: height bands → polygons → clean-up → pen marks → sheet packing → knife paths |
 | `missions.py` | Mission catalogue, JPL Horizons download and cache (`missions/`), Keplerian planet orbits |

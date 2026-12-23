@@ -152,6 +152,21 @@ The first time you choose a resort, the app also fetches **30 m Copernicus eleva
 three times the size of the resort, so you can pan, zoom out or split the map into pages and stay on
 sharp data. It is stored in `regions/` like any other fetched area.
 
+## Property boundaries
+
+A property outline is a small `projects/<name>.property.json` file. These files are **not in the repo**,
+because they say where somebody's land is, so a fresh clone starts with none. To make one, find your
+county's public ArcGIS parcel layer (its address ends in `/FeatureServer/<number>` or `/MapServer/<number>`)
+and run this from the `MoonPlotter/` folder:
+
+```
+python tools/fetch_parcel.py "My ranch" LAT LON "LAYER_URL"
+```
+
+`LAT LON` is any point inside the parcel. Only the outline is requested, not the owner or tax details. Run it
+again to refresh the outline. Then select an area that covers the property on the Earth map, and **Property
+boundary** appears in the Source section. County parcel lines are for mapping, not a legal survey.
+
 ## City road maps
 
 **Subject › City** downloads a city's roads from [OpenStreetMap](https://www.openstreetmap.org/) the first
