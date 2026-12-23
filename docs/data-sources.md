@@ -84,6 +84,13 @@ uses it automatically** instead of the global file. The status line says when it
 data** tab lists what you have and can delete entries. Fetched areas are capped at 6000 px on the long
 side. Fetch the area you'll plot, not a whole country.
 
+Files are never overwritten: if the name is taken (or you leave it blank), `_2`, `_3` and so on is added.
+Delete the ones you no longer need in the **Regional data** tab.
+
+Projects designed on the website ([Plotter](https://www.nathanmcoleman.com/plotter/)) fetch their own 30 m
+elevation when you open them, for the plotted area only, unless you already have sharp data there. Areas over
+64 one-degree tiles or across the date line use the global file.
+
 Elevation and colour are separate downloads. Fetch one of each for the same area if you use colour fills.
 
 ### Importing your own GeoTIFF

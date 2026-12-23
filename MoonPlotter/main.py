@@ -239,6 +239,24 @@ class _SkiFetch(QThread):
         self.done.emit(self.resort, data, note)
 
 
+class _ProjectDemFetch(QThread):
+    """Downloads 30 m elevation for exactly the area of a project designed on the website."""
+    done = pyqtSignal(str)                 # '' or why it failed
+    progress = pyqtSignal(str)
+
+    def __init__(self, source, extent, name, token):
+        super().__init__()
+        self.source, self.extent, self.name, self.token = source, extent, name, token
+
+    def run(self):
+        try:
+            regions.fetch_region(self.source, 'Earth', self.extent, self.name, progress=self.progress.emit)
+        except Exception as e:
+            self.done.emit(f"{type(e).__name__}: {e}")
+            return
+        self.done.emit("")
+
+
 class _CityFetch(QThread):
     """Finds a city on OpenStreetMap and downloads its roads (and the optional extras) in the background."""
     done = pyqtSignal(str, object)
@@ -4525,7 +4543,7 @@ class PlotterApp(QMainWindow):
         })
         return st
 
-    def apply_project_state(self, st):
+    def apply_project_state(self, st, fetch_name="project"):
         self._loading = True
         try:
             planet = st.get('planet', 'Earth')
@@ -4608,7 +4626,8 @@ class PlotterApp(QMainWindow):
             self.ax_prev.set_xlim(0.0, 1.0)
             self.ax_prev.set_ylim(0.0, 1.0)
             self._pending_restore = {'pens': st.get('segment_pens'), 'view': st.get('preview_view')}
-            self._start_render(fresh=False)
+            if not (st.get('from_web') and self._start_project_dem_fetch(fetch_name)):
+                self._start_render(fresh=False)
         if planet == 'Solar System' and st.get('has_drawn'):
             self.start_mission_plot()
         if planet == 'Image' and (self.image_rgb is not None or self.svg_layers is not None):
@@ -4618,6 +4637,40 @@ class PlotterApp(QMainWindow):
             if st.get('has_drawn'):
                 self.update_city_plot(fresh=True)
         self.lbl_status.setText("Project loaded.")
+
+    def _start_project_dem_fetch(self, name):
+        """Website projects: fetches 30 m elevation for the plotted area if no sharp data covers it yet, then
+        draws the map. Returns False if there is nothing to fetch (the caller draws straight away)."""
+        if self.active_planet != 'Earth' or self.chk_circle.isChecked() or self.selected_lake():
+            return False
+        extent = [float(v) for v in self.current_view_extent]
+        source = regions.missing_earth_dem(extent)
+        if source is None:
+            return False
+        self.is_calculating = True
+        self.btn_draw.setEnabled(False)
+        self.progress_bar.setVisible(True)
+        job = _ProjectDemFetch(source, extent, regions.unique_name(name), self._render_token)
+        job.progress.connect(self.lbl_status.setText)
+        job.done.connect(self._on_project_dem)
+        job.finished.connect(self._on_worker_thread_finished)
+        self._workers.add(job)
+        job.start()
+        return True
+
+    def _on_project_dem(self, error):
+        job = self.sender()
+        if job.token != self._render_token or self.mission_mode or not self.has_drawn:
+            # Another place or project was picked meanwhile. Leave its own fetch or render alone.
+            if not any(w is not job and w.isRunning() for w in self._workers):
+                self._finish_render("Selection changed - click Draw Map.")
+            return
+        self.draw_regional_overlays()
+        if error:
+            QMessageBox.warning(self, "Open project", "Could not download the 30 m elevation for this map:\n\n"
+                                f"{error}\n\nIt will be drawn with the coarse global data. To try again, check the "
+                                "internet connection and open the project again.")
+        self._start_render(fresh=False)
 
     def new_project(self):
         if QMessageBox.question(self, "New project", "Clear the current map and annotations?") \
@@ -4662,7 +4715,7 @@ class PlotterApp(QMainWindow):
         except Exception as e:
             QMessageBox.critical(self, "Open project", f"Could not open:\n{e}")
             return
-        self.apply_project_state(st)
+        self.apply_project_state(st, fetch_name=os.path.basename(path).split('.')[0])
         self.project_path = path
         self._add_recent(path)
         self.setWindowTitle(f"Topo Plotter Studio - {os.path.basename(path)}")
