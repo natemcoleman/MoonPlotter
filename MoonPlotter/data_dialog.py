@@ -186,7 +186,7 @@ class DataDialog(QDialog):
         src = self.combo_src.currentData()
         if not src:
             return
-        name = regions.safe_name(self.txt_name.text() or f"{self.planet}_{src['kind']}_region")
+        name = regions.unique_name(self.txt_name.text().strip() or f"{self.planet}_{src['kind']}_region")
         self._run(regions.fetch_region, src, self.planet, self.extent, name)
 
     def _import(self):
@@ -202,7 +202,7 @@ class DataDialog(QDialog):
             units, ok = QInputDialog.getItem(self, "Import", "Elevation units:", ["m", "ft", "km"], 0, False)
             if not ok:
                 return
-        name = regions.safe_name(os.path.splitext(os.path.basename(path))[0])
+        name = regions.unique_name(os.path.splitext(os.path.basename(path))[0])
         self._run(regions.import_geotiff, path, self.planet, kind, units, name)
 
     def _delete(self):

@@ -132,7 +132,10 @@ def load_project(path):
         data = json.load(f)
     if 'state' not in data:
         raise ValueError("Not a Topo Plotter Studio project file.")
-    return data['state']
+    state = data['state']
+    # Files designed on the website (nathanmcoleman.com/plotter) carry a 'web' block
+    state['from_web'] = 'web' in data
+    return state
 
 
 def load_presets():

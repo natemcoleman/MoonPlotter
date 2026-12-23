@@ -3,6 +3,7 @@
     python -m pytest tests          (if pytest is installed)
     python tests/test_engines.py    (plain runner)
 """
+import json
 import os
 import sys
 import tempfile
@@ -682,6 +683,76 @@ def test_city_water_area_from_cropped_outline():
     centre = LineString([(-50, 50), (150, 50)])
     w = CR._water_area(banks, centre, box(0, 0, 100, 100))
     assert w is not None and abs(w.area - 2000.0) < 1.0
+
+
+def test_region_names_never_overwrite():
+    import regions
+    old = regions.REGIONS_DIR
+    with tempfile.TemporaryDirectory() as d:
+        regions.REGIONS_DIR = d
+        try:
+            assert regions.unique_name("Earth_dem_region") == "Earth_dem_region"
+            open(os.path.join(d, "Earth_dem_region.tif"), 'w').close()
+            assert regions.unique_name("Earth dem region") == "Earth_dem_region_2"
+            open(os.path.join(d, "Earth_dem_region_2.json"), 'w').close()
+            assert regions.unique_name("Earth_dem_region") == "Earth_dem_region_3"
+            assert regions.unique_name("!!!") == "region"
+        finally:
+            regions.REGIONS_DIR = old
+
+
+def test_missing_earth_dem():
+    """30 m data is fetched only for areas that need it, and the new file is the one then used."""
+    import regions
+    ext = [-111.06, -110.52, 43.62, 43.88]
+    old = regions.REGIONS_DIR
+    with tempfile.TemporaryDirectory() as d:
+        regions.REGIONS_DIR = d
+        try:
+            assert regions.missing_earth_dem(ext)['tiles'] == 'copernicus30'
+            assert regions.missing_earth_dem([-24, -13, 62, 68]) is None            # 66 tiles: global file
+            assert regions.missing_earth_dem([179.9, 180.1, -17, -16.9]) is None    # date line
+            meta = {'planet': 'Earth', 'kind': 'dem', 'units': 'm'}
+            part = (-111.06, 43.62, -110.55, 43.88)                                 # covers 94 %
+            regions._write("a_part", np.zeros((936, 1836), np.float32), part, meta)
+            assert regions.missing_earth_dem(ext) is not None
+            regions._write("b_full", np.zeros((936, 1944), np.float32), (ext[0], ext[2], ext[1], ext[3]), meta)
+            assert regions.missing_earth_dem(ext) is None
+            assert regions.best_region('Earth', 'dem', ext)['name'] == "b_full"
+        finally:
+            regions.REGIONS_DIR = old
+
+
+def test_failed_download_is_not_saved_as_sea():
+    import regions
+    import rasterio
+    orig_open, orig_write = rasterio.open, regions._write
+    saved = []
+    regions._write = lambda *a, **k: saved.append(a)
+    src = regions.missing_earth_dem([0.1, 0.2, 0.1, 0.2]) or \
+        next(s for s in regions.REMOTE_SOURCES['Earth'] if s.get('tiles') == 'copernicus30')
+    try:
+        for message, ok in (("HTTP response code: 404", True), ("CURL error: Could not resolve host", False)):
+            def fail(*a, **k):
+                raise rasterio.errors.RasterioIOError(message)
+            rasterio.open = fail
+            try:
+                regions.fetch_region(src, 'Earth', [0.1, 0.2, 0.1, 0.2], 'x')
+                assert ok, "a network error was treated as open sea"
+            except IOError:
+                assert not ok
+        assert len(saved) == 1
+    finally:
+        rasterio.open, regions._write = orig_open, orig_write
+
+
+def test_web_project_flag():
+    with tempfile.TemporaryDirectory() as d:
+        for web in (False, True):
+            p = os.path.join(d, "p.topo.json")
+            with open(p, 'w') as f:
+                json.dump({'version': 1, 'state': {'planet': 'Earth'}, **({'web': {}} if web else {})}, f)
+            assert project_io.load_project(p)['from_web'] is web
 
 
 if __name__ == '__main__':

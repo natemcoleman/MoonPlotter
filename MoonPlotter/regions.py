@@ -127,7 +127,14 @@ def best_region(planet, kind, extent, min_coverage=0.9):
         res = meta.get('res_deg', g)
         if res >= g * 0.95:
             continue                          # not actually sharper than the global map
-        if best is None or res < best.get('res_deg', 1e9):
+        if best is None:
+            best = meta
+            continue
+        best_res = best.get('res_deg', 1e9)
+        if abs(res - best_res) <= 0.01 * best_res:        # equally sharp: take the one that covers more
+            if _coverage(meta['bounds'], extent) > _coverage(best['bounds'], extent) + 1e-6:
+                best = meta
+        elif res < best_res:
             best = meta
     return best
 
@@ -171,6 +178,16 @@ def safe_name(text):
     while "__" in keep:
         keep = keep.replace("__", "_")
     return keep.strip("_")[:80]
+
+
+def unique_name(text):
+    """safe_name(text), with _2, _3, ... added if that region already exists, so nothing is overwritten."""
+    base = safe_name(text) or "region"
+    name, n = base, 2
+    while any(os.path.exists(os.path.join(REGIONS_DIR, name + ext)) for ext in ('.tif', '.json')):
+        name = f"{base}_{n}"
+        n += 1
+    return name
 
 
 def fetch_region(source, planet, extent, name, progress=lambda m: None, max_px=MAX_OUT_PX):
@@ -237,6 +254,26 @@ def copernicus_tile_url(base, lat, lon):
     return f"{base}/{stem}/{stem}.tif"
 
 
+MAX_COPERNICUS_TILES = 64
+
+
+def _copernicus_tiles(extent):
+    """(lat, lon) south-west corners of the one-degree tiles an extent touches."""
+    lon_min, lon_max, lat_min, lat_max = extent
+    return [(la, lo) for la in range(int(math.floor(lat_min)), int(math.ceil(lat_max)))
+            for lo in range(int(math.floor(lon_min)), int(math.ceil(lon_max)))]
+
+
+def missing_earth_dem(extent):
+    """The 30 m Copernicus source if it should be fetched for this extent; None if sharp elevation already
+    covers it, or if the area is too big for 30 m data or crosses the date line (the global file is used)."""
+    if extent[0] < -180 or extent[1] > 180 or len(_copernicus_tiles(extent)) > MAX_COPERNICUS_TILES:
+        return None
+    if best_region('Earth', 'dem', extent, min_coverage=0.99) is not None:
+        return None
+    return next(s for s in REMOTE_SOURCES['Earth'] if s.get('tiles') == 'copernicus30')
+
+
 def _fetch_copernicus(source, planet, extent, name, progress, max_px):
     import rasterio
     from rasterio.enums import Resampling
@@ -244,9 +281,8 @@ def _fetch_copernicus(source, planet, extent, name, progress, max_px):
     from rasterio.warp import reproject
 
     lon_min, lon_max, lat_min, lat_max = extent
-    tiles = [(la, lo) for la in range(int(math.floor(lat_min)), int(math.ceil(lat_max)))
-             for lo in range(int(math.floor(lon_min)), int(math.ceil(lon_max)))]
-    if len(tiles) > 64:
+    tiles = _copernicus_tiles(extent)
+    if len(tiles) > MAX_COPERNICUS_TILES:
         raise ValueError(f"That selection needs {len(tiles)} one-degree tiles - pick a smaller area "
                          "(GLO-30 is meant for close-ups; the global map is fine for big regions).")
     res = max(1.0 / 3600.0, max(lon_max - lon_min, lat_max - lat_min) / max_px)
@@ -264,8 +300,10 @@ def _fetch_copernicus(source, planet, extent, name, progress, max_px):
                     reproject(source=rasterio.band(src, 1), destination=dst, dst_transform=dst_transform,
                               dst_crs='EPSG:4326', src_nodata=src.nodata, dst_nodata=0.0,
                               init_dest_nodata=False, resampling=Resampling.average)
-            except Exception as e:                            # ocean tiles do not exist (404)
-                progress(f"  (no tile - treated as sea level: {type(e).__name__})")
+            except Exception as e:
+                if '404' not in str(e):                       # offline, blocked...: don't save it as sea
+                    raise IOError(f"Could not download {os.path.basename(url)}: {e}") from e
+                progress("  (no tile - open sea)")            # ocean tiles do not exist
     meta = {'planet': planet, 'kind': 'dem', 'units': 'm', 'source': source['source']}
     return _write(name, dst, (lon_min, lat_min, lon_max, lat_max), meta, crs_epsg4326=True)
 
