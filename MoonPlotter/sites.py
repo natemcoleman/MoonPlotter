@@ -104,6 +104,7 @@ SITES = {
         ("Mariana Trench", 11.35, 142.20, 'Lowest point', 8, "Challenger Deep - deepest ocean point, ~10.9 km"),
         ("Iceland", 64.9, -18.6, 'Volcano', 12, "Mid-Atlantic Ridge rising above sea level"),
         ("Alps / Mont Blanc", 45.83, 6.86, 'Mountain', 4, "Highest peak of the Alps"),
+        ("Machu Picchu", -13.1633, -72.5456, 'Landmark', 0.1, "15th-century Inca citadel above a bend of the Urubamba River"),
         ("Aconcagua", -32.65, -70.01, 'Mountain', 4, "Highest peak outside Asia"),
         ("Patagonia / Fitz Roy", -49.27, -73.04, 'Mountain', 3, "Granite spires and ice fields"),
         ("Southern Alps / Aoraki", -43.60, 170.14, 'Mountain', 4, "New Zealand's main divide"),
