@@ -48,6 +48,7 @@ from theme import apply_theme, style_axes, SEPIA, ACCENT, TEXT, MUTED
 from ui_widgets import CollapsibleSection, LayerPanel, swatch_icon, WheelGuard, SwatchCombo
 from sites import sites_for, CATEGORY_STYLE
 import exporter
+import cards
 import regions
 from decorations import build_decorations, TEXT_SCALES, LABEL_CAP_MM, min_cap_for_pen, PaperFrame
 from stroke_font import stroke_text
@@ -885,6 +886,61 @@ class PlotterApp(QMainWindow):
         sec_paper.add(self._field("Pages", self.widget_tile_pages,
                                   "Click a page to hide it: it is greyed out in the preview and left out of the "
                                   "export. Click again to bring it back."))
+        # Several precut cards on the bed at once, all with this artwork
+        card_box = QWidget()
+        gc = QGridLayout(card_box)
+        gc.setContentsMargins(0, 0, 0, 0)
+        gc.setVerticalSpacing(4)
+        self.spin_card_cols, self.spin_card_rows = QSpinBox(), QSpinBox()
+        for sp in (self.spin_card_cols, self.spin_card_rows):
+            sp.setRange(1, cards.MAX_PER_SIDE)
+            sp.setFixedWidth(52)
+        self.spin_card_gap, self.spin_card_margin = QDoubleSpinBox(), QDoubleSpinBox()
+        for sp, v0, tip in ((self.spin_card_gap, cards.DEFAULT_GAP_MM,
+                             "Space between the cards. The jig's dividers sit in it."),
+                            (self.spin_card_margin, cards.DEFAULT_MARGIN_MM,
+                             "Nothing is drawn this close to a card's edge, so the pen can't run off the card\n"
+                             "or into the jig. Shaded in the preview.")):
+            sp.setRange(0.0, 50.0)
+            sp.setSingleStep(0.5)
+            sp.setDecimals(1)
+            sp.setSuffix(" mm")
+            sp.setValue(v0)
+            sp.setToolTip(tip)
+        b_fill = QPushButton("Fill bed")
+        b_fill.setToolTip("As many cards of this size as the pen can reach, laid sideways if more fit that way.")
+        b_fill.clicked.connect(self.fill_bed_with_cards)
+        gc.addWidget(self.spin_card_cols, 0, 0)
+        gc.addWidget(QLabel("across \u00d7"), 0, 1)
+        gc.addWidget(self.spin_card_rows, 0, 2)
+        gc.addWidget(QLabel("deep"), 0, 3)
+        gc.addWidget(b_fill, 3, 0, 1, 2)
+        gc.addWidget(QLabel("Gap"), 1, 0)
+        gc.addWidget(self.spin_card_gap, 1, 1, 1, 3)
+        gc.addWidget(QLabel("Margin"), 2, 0)
+        gc.addWidget(self.spin_card_margin, 2, 1, 1, 3)
+        self.btn_card_jig = QPushButton("Save jig (STL)\u2026")
+        self.btn_card_jig.setToolTip("A thin 3D-printable frame that holds the cards on this grid.")
+        self.btn_card_jig.clicked.connect(self.save_card_jig)
+        self.btn_card_align = QPushButton("Save jig alignment G-code\u2026")
+        self.btn_card_align.setToolTip("Draws the corner of every card position on a sheet taped to the bed.\n"
+                                       "Lay the jig's inside edges on those lines and tape it down.")
+        self.btn_card_align.clicked.connect(self.save_card_alignment)
+        self.chk_card_turn = QCheckBox("Lay cards sideways on the bed")
+        self.chk_card_turn.setToolTip("Turns the finished drawing 90\u00b0 for plotting, for example so that upright\n"
+                                      "cards fit two at a time. The preview stays the right way up.")
+        self.chk_card_turn.toggled.connect(lambda _: self.on_card_grid_changed())
+        gc.addWidget(self.chk_card_turn, 4, 0, 1, 5)
+        gc.addWidget(self.btn_card_jig, 3, 2, 1, 3)
+        gc.addWidget(self.btn_card_align, 5, 0, 1, 5)
+        self.lbl_card_fit = QLabel("")
+        self.lbl_card_fit.setObjectName("hint")
+        self.lbl_card_fit.setWordWrap(True)
+        gc.addWidget(self.lbl_card_fit, 6, 0, 1, 5)
+        gc.setColumnStretch(4, 1)
+        for sp in (self.spin_card_cols, self.spin_card_rows, self.spin_card_gap, self.spin_card_margin):
+            sp.valueChanged.connect(lambda _: self.on_card_grid_changed())
+        sec_paper.add(self._field("Cards on the bed (same design on each)", card_box))
         vbox.addWidget(sec_paper)
 
         # ---------- CONTOURS LAYER ----------
@@ -3146,6 +3202,7 @@ class PlotterApp(QMainWindow):
 
         self._draw_city_overlay()
         self._draw_tile_overlay()
+        self._draw_card_margin()
         self._apply_screen_linewidths(redraw=False)
         self.ink_image = None                 # ax.clear() above removed the old one
         self.canvas_prev.draw_idle()
@@ -3703,6 +3760,7 @@ class PlotterApp(QMainWindow):
         self.ph = rows * self.tile_h + (rows - 1) * gap
         self.paper_aspect = self.pw / self.ph
         self._rebuild_tile_pages()
+        self._update_card_fit()
         self.ax_prev.set_box_aspect(self.ph / self.pw)
         self.canvas_prev.draw_idle()
         if getattr(self, 'mission_mode', False):
@@ -3826,6 +3884,122 @@ class PlotterApp(QMainWindow):
                                                      linestyle='--', linewidth=1.0 if cut else 0.7))
             self.ax_prev.text(X0 + 0.02 * (X1 - X0), Y1 - 0.03 * (Y1 - Y0), label.upper(), fontsize=7,
                               color='#8A8173', va='top', ha='left', zorder=17)
+
+    # --- CARDS (the same design on several precut cards) ---
+    def card_layout(self):
+        """(columns, rows, gap mm). (1, 1, gap) for a normal, single-sheet plot. Tiled plots (one map over
+        several pages) are exported page by page, so the card grid is ignored for them."""
+        gap = self.spin_card_gap.value()
+        if self.is_tiled():
+            return 1, 1, gap
+        return self.spin_card_cols.value(), self.spin_card_rows.value(), gap
+
+    def card_count(self):
+        cols, rows, _ = self.card_layout()
+        return cols * rows
+
+    def card_turned(self):
+        """True if the cards lie sideways on the bed. Only for a multi-card plot."""
+        return self.chk_card_turn.isChecked() and self.card_count() > 1
+
+    def card_bed_size(self):
+        """(width, height) of one card as it lies on the bed, mm."""
+        return (self.tile_h, self.tile_w) if self.card_turned() else (self.tile_w, self.tile_h)
+
+    def on_card_grid_changed(self):
+        self._update_card_fit()
+        if self.has_drawn and not self._loading:
+            self.render_canvas()
+
+    def fill_bed_with_cards(self):
+        gap, margin = self.spin_card_gap.value(), self.spin_card_margin.value()
+        cols, rows = cards.best_grid(self.tile_w, self.tile_h, gap, margin)
+        c, r = cards.best_grid(self.tile_h, self.tile_w, gap, margin)
+        turn = c * r > cols * rows
+        if turn:
+            cols, rows = c, r
+        self.chk_card_turn.setChecked(turn)
+        self.spin_card_cols.setValue(max(1, cols))
+        self.spin_card_rows.setValue(max(1, rows))
+
+    def _update_card_fit(self):
+        """The line under the card settings: does this grid fit, and would turning the card fit more?"""
+        if not hasattr(self, 'lbl_card_fit'):
+            return
+        for b in (self.btn_card_jig, self.btn_card_align):
+            b.setEnabled(not self.is_tiled())
+        if self.is_tiled():
+            self.lbl_card_fit.setText("Not used while the plot is split into pages.")
+            return
+        cols, rows, gap = self.card_layout()
+        margin, (w, h) = self.spin_card_margin.value(), self.card_bed_size()
+        ax, ay = exporter.max_plot_area()
+        fw, fh = cards.footprint(cols, rows, w, h, gap)
+        a, b = cards.best_grid(w, h, gap, margin)
+        c, d = cards.best_grid(h, w, gap, margin)
+        ok = cards.fits(cols, rows, w, h, gap, margin)
+        msg = (f"{cols * rows} card(s), {fw:.0f} \u00d7 {fh:.0f} mm. " if ok else
+               f"\u26a0 {fw:.0f} \u00d7 {fh:.0f} mm is too big for the pen's reach ({ax:.0f} \u00d7 {ay:.0f} mm). ")
+        msg += f"Up to {a * b} fit this way round" if a else "This size doesn't fit this way round"
+        msg += f"; {c * d} if you lay them the other way." if c * d > a * b else "."
+        self.lbl_card_fit.setText(msg)
+
+    def _draw_card_margin(self):
+        """Preview: shades the strip along the card's edge that is left undrawn on a multi-card plot."""
+        m = self.spin_card_margin.value()
+        if self.card_count() <= 1 or m <= 0 or not self.current_view_extent:
+            return
+        for x0, y0, w, h in ((0, 0, self.pw, m), (0, self.ph - m, self.pw, m),
+                             (0, m, m, self.ph - 2 * m), (self.pw - m, m, m, self.ph - 2 * m)):
+            X0, X1, Y0, Y1 = self._paper_rect_to_data(x0, y0, w, h)
+            self.ax_prev.add_patch(patches.Rectangle((X0, Y0), X1 - X0, Y1 - Y0, facecolor='#D8D2C6',
+                                                     alpha=0.88, edgecolor='none', zorder=16))
+
+    def _card_clip_box(self):
+        """The part of the card that is drawn on, in data coordinates."""
+        m = self.spin_card_margin.value()
+        X0, X1, Y0, Y1 = self._paper_rect_to_data(m, m, self.pw - 2 * m, self.ph - 2 * m)
+        return shp_box(min(X0, X1), min(Y0, Y1), max(X0, X1), max(Y0, Y1))
+
+    def _save_card_file(self, title, name, file_filter, data):
+        path, _ = QFileDialog.getSaveFileName(self, title, os.path.join(desktop_dir(), name), file_filter)
+        if not path:
+            return False
+        try:
+            with open(path, 'wb') as f:
+                f.write(data)
+        except OSError as e:
+            QMessageBox.critical(self, title, f"Could not write {path}:\n{e}")
+            return False
+        self.lbl_status.setText(f"Saved {os.path.basename(path)}.")
+        return True
+
+    def save_card_jig(self):
+        cols, rows, gap = self.card_layout()
+        w, h = self.card_bed_size()
+        try:
+            data = cards.jig_stl(cols, rows, w, h, gap)
+            jw, jd, jh = cards.jig_size(cols, rows, w, h, gap)
+        except ValueError as e:
+            QMessageBox.warning(self, "Card jig", str(e))
+            return
+        name = f"card_jig_{cols}x{rows}_{w:g}x{h:g}.stl"
+        if self._save_card_file("Save the card jig", name, "STL Files (*.stl)", data):
+            self.lbl_status.setText(f"Saved {name}: {jw:.0f} \u00d7 {jd:.0f} \u00d7 {jh:g} mm, print it flat.")
+
+    def save_card_alignment(self):
+        cols, rows, gap = self.card_layout()
+        w, h = self.card_bed_size()
+        g = cards.alignment_gcode(cards.offsets(cols, rows, w, h, gap), w, h,
+                                  self.pens.get(self.combo_contour_pen.currentData() or 'base', {}).get(
+                                      'feed', exporter.DEFAULT_DRAW_FEED),
+                                  lift_mm=getattr(self, 'pen_lift_mm', None))
+        bad = exporter.bed_violation(exporter.xy_bounds(g))
+        if bad:
+            QMessageBox.warning(self, "Card jig alignment", f"These cards are out of the pen's reach: {bad}.")
+            return
+        self._save_card_file("Save the jig alignment sheet", f"card_jig_{cols}x{rows}_alignment.gcode",
+                             "G-Code Files (*.gcode)", "\n".join(g).encode())
 
     @staticmethod
     def _clip_lines(lines, box):
@@ -4388,6 +4562,9 @@ class PlotterApp(QMainWindow):
             'ski_runs': (self.chk_ski_runs, 'check'), 'ski_lifts': (self.chk_ski_lifts, 'check'),
             'tile_cols': (self.spin_tile_cols, 'value'), 'tile_rows': (self.spin_tile_rows, 'value'),
             'tile_gap': (self.spin_tile_gap, 'value'), 'tile_cut': (self.chk_tile_cut, 'check'),
+            'card_cols': (self.spin_card_cols, 'value'), 'card_rows': (self.spin_card_rows, 'value'),
+            'card_turn': (self.chk_card_turn, 'check'),
+            'card_gap': (self.spin_card_gap, 'value'), 'card_margin': (self.spin_card_margin, 'value'),
             'ski_by_difficulty': (self.chk_ski_diff, 'check'),
             'cut_on': (self.sec_cut.enable_box, 'check'), 'cut_layers': (self.spin_cut_layers, 'value'),
             'cut_sheet_w': (self.spin_sheet_w, 'value'), 'cut_sheet_h': (self.spin_sheet_h, 'value'),
@@ -6178,13 +6355,14 @@ class PlotterApp(QMainWindow):
         if not order:
             QMessageBox.warning(self, "No Data", "Nothing visible to plot - check the layer list.")
             return
+        n_cards = self.card_count()
         rows = []
         for p_id in order:
             n = sum(1 for it in self.dem_segments if it['pen_id'] == p_id and self.is_visible(it))
             if self.annotations_visible():
                 n += sum(1 for it in self.custom_items if it['pen_id'] == p_id)
             pen = self.pens[p_id]
-            rows.append({'pen_id': p_id, 'name': pen['name'], 'color': pen['color'], 'strokes': n,
+            rows.append({'pen_id': p_id, 'name': pen['name'], 'color': pen['color'], 'strokes': n * n_cards,
                          'feed': pen.get('feed', exporter.DEFAULT_DRAW_FEED)})
         mx, my = exporter.max_plot_area()
         note = (f"Paper {self.tile_w:g} x {self.tile_h:g} mm. With the G28 + G92 (-{exporter.GCODE_OFFSET_MM[0]:g}, "
@@ -6196,13 +6374,22 @@ class PlotterApp(QMainWindow):
             cols, rws, gap = self.tile_layout()
             note = (f"Tiled: {cols} \u00d7 {rws} pages of {self.tile_w:g} \u00d7 {self.tile_h:g} mm"
                     f"{f', {gap:g} mm gaps' if gap else ''} - one set of G-code per page. " + note)
-        dlg = ExportDialog(rows, lambda pid, feed: self.estimate_pen_minutes(pid, feed), note, self,
+        if n_cards > 1:
+            note = (f"{n_cards} cards, all with this design; nothing is drawn within {self.spin_card_margin.value():g} mm "
+                    f"of a card's edge. The pen crosses the jig ({cards.JIG_HEIGHT_MM:g} mm thick) at the pen-up height, so "
+                    f"keep that at 1.5 mm or more. " + note)
+        dlg = ExportDialog(rows, lambda pid, feed: self.estimate_pen_minutes(pid, feed) * n_cards, note, self,
                            lift_mm=getattr(self, 'pen_lift_mm', None),
                            cutout=self.is_tiled() and self.chk_tile_cut.isChecked(),
-                           tiles=len(self.visible_tile_rects()))
+                           tiles=len(self.visible_tile_rects()), cards=n_cards)
         if dlg.exec() != QDialog.DialogCode.Accepted:
             return
         st = dlg.settings()
+        if n_cards > 1 and st.get('cutout') and self.spin_card_gap.value() < cards.min_cut_gap() - 1e-6:
+            QMessageBox.warning(self, "Card gap too small",
+                                f"The knife loops outside each corner and would nick the next card. Set the gap between "
+                                f"cards to at least {cards.min_cut_gap():g} mm, or export without the cut-out.")
+            return
         self.pen_lift_mm = st['lift_mm']           # remembered for the next export this session
         changed = False
         for pid, feed in st['feeds'].items():
@@ -6266,7 +6453,17 @@ class PlotterApp(QMainWindow):
                 if label:
                     empty_tiles.append(label.upper())
                 continue
-            files += self._gcode_files(st, per_pen, dir_path, base_name + (f"_{label}" if label else ""),
+            n_cards = self.card_count()
+            if n_cards > 1:
+                # each pen (and last the knife) does every card before the next tool change
+                cols, rows, gap = self.card_layout()
+                if self.card_turned():
+                    per_pen = [(p, cards.turn_body(body, h)) for p, body in per_pen]
+                offs = cards.offsets(cols, rows, *self.card_bed_size(), gap)
+                per_pen = [(p, cards.repeat_body(body, offs)) for p, body in per_pen]
+            files += self._gcode_files(st, per_pen, dir_path,
+                                       base_name + (f"_{label}" if label else "") +
+                                       (f"_{n_cards}cards" if n_cards > 1 else ""),
                                        label.upper() if label else "")
         if not files:
             QMessageBox.warning(self, "No Data", "No vector elements found for the selected pens.")
@@ -6288,6 +6485,9 @@ class PlotterApp(QMainWindow):
             lines, fine, one_way = self._lines_for_pen(p_id, text_boxes, split=True)
             if tile:
                 lines, fine, one_way = (self._clip_lines(x, tile['box']) for x in (lines, fine, one_way))
+            elif self.card_count() > 1:
+                clip = self._card_clip_box()
+                lines, fine, one_way = (self._clip_lines(x, clip) for x in (lines, fine, one_way))
             if p_id in exporter.TOOL_PEN_IDS:
                 # drag knife: every cut CUTOUT_PASSES times. vpype only re-orders these (its merging could
                 # join a line to its own repeat and reverse the blade at the line's end)

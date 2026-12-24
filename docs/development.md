@@ -35,6 +35,7 @@ to it on start-up, so the app can be launched from anywhere.
 | `svg_import.py` | Multi-layer SVG import, scaled and centred on the paper |
 | `city_roads.py` | City road maps from OpenStreetMap: city lookup, tiled download and cache, road classes, clipping, joining pieces into long strokes, crowding check. No Qt. |
 | `system_diagram.py` | The poster-style all-planets Solar System diagram |
+| `cards.py` | Several cards on the bed: grid, repeated G-code, printable jig (STL), alignment sheet |
 | `layer_cut.py` | Layered cardstock cut-outs: height bands, pen marks, packing pieces on sheets, knife paths |
 | `calibrate_z.py`, `calib_dialog.py` | Pen-height and knife-depth test plots, and the **Tools › Calibrate pen & knife heights** dialog (`machine_settings.json`) |
 | `dem_prep.py` | One-time `.ovr` overviews for the large global elevation files |

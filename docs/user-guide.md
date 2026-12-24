@@ -100,6 +100,9 @@ window is downloaded, and it is used automatically whenever a selection falls in
 - **Pages**: one button per page, laid out like the pages. Click a page to hide it: it is greyed out in
   the preview ("hidden - not exported") and left out of the G-code export. Click it again, or **Show
   all**, to bring it back. Handy for re-plotting a single page.
+- **Cards on the bed**: plot the same design on several precut cards in one run. See
+  [Several cards at once](plotter-setup.md#several-cards-at-once). The preview shows one card and shades
+  the margin that is left undrawn.
 
 ## Contours
 
