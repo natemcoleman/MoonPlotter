@@ -684,6 +684,74 @@ def test_city_water_area_from_cropped_outline():
     assert w is not None and abs(w.area - 2000.0) < 1.0
 
 
+def test_cards_layout():
+    import cards
+    w, h = 139.7, 107.95                                     # A2 card, 5.5 x 4.25 in, long side across
+    area = (197.0, 217.0)
+    assert cards.best_grid(w, h, 3.0, 3.0, area) == (1, 2)   # 218.9 mm deep: only the blank margin overhangs
+    assert cards.best_grid(w, h, 3.0, 0.0, area) == (1, 1)
+    assert cards.best_grid(h, w, 3.0, 3.0, area) == (1, 1)
+    assert cards.best_grid(300.0, 300.0, 3.0, 3.0, area) == (0, 0)
+    for grid_area in (area, (362.0, 382.0)):                 # a bigger bed only changes the reach
+        c, r = cards.best_grid(w, h, 3.0, 3.0, grid_area)
+        assert cards.fits(c, r, w, h, 3.0, 3.0, grid_area)
+        assert not cards.fits(c + 1, r, w, h, 3.0, 3.0, grid_area)
+        assert not cards.fits(c, r + 1, w, h, 3.0, 3.0, grid_area)
+    assert cards.offsets(2, 2, 10, 20, 1) == [(0, 0), (11, 0), (11, 21), (0, 21)]
+
+
+def test_cards_gcode():
+    import cards
+    body = exporter.wrap_vpype_body(["G0 X3.0000 Y4.0000", "G1 X10.0000 Y4.0000", "G1 X10.0000 Y9.5000"], 900,
+                                    settle_ms=50)
+    offs = cards.offsets(1, 2, 139.7, 107.95, 3.0)
+    g = cards.repeat_body(body, offs)
+    assert exporter.xy_bounds(body) == (3.0, 10.0, 4.0, 9.5)
+    assert exporter.xy_bounds(g) == (3.0, 10.0, 4.0, 9.5 + 110.95)
+
+    def rest(lines):                                         # everything that isn't X, Y or a comment
+        return [" ".join(p for p in l.split() if p[0] not in 'XY') for l in lines if not l.startswith(';')]
+    assert rest(g) == rest(body) * 2                         # same heights, feeds and dwells on every card
+    t = cards.turn_body(body, 139.7)                         # upright 107.95 x 139.7 card laid sideways
+    assert rest(t) == rest(body)
+    assert np.allclose(exporter.xy_bounds(t), (139.7 - 9.5, 139.7 - 4.0, 3.0, 10.0))
+    z = None
+    for l in g:                                              # never travels with the pen down
+        words = l.split(';')[0].split()
+        z = next((float(p[1:]) for p in words if p[0] == 'Z'), z)
+        assert not (words and words[0] == 'G0' and any(p[0] == 'X' for p in words)) or z > 0
+    a = cards.alignment_gcode(offs, 139.7, 107.95, 900)
+    assert exporter.bed_violation(exporter.xy_bounds(a)) is None
+    assert a[:5] == exporter.header("CARD JIG ALIGNMENT")[:5]
+
+
+def test_cards_jig():
+    import cards
+    w, h, gap = 139.7, 107.95, 3.0
+    for cols, rows in ((1, 1), (1, 2), (2, 3)):
+        t = cards.jig_triangles(cols, rows, w, h, gap)
+        edges = {}
+        for tri in np.round(t, 5):
+            for i in range(3):
+                e = (tuple(tri[i]), tuple(tri[(i + 1) % 3]))
+                edges[e] = edges.get(e, 0) + 1
+        assert all(n == 1 and edges.get((b, a)) == 1 for (a, b), n in edges.items())     # closed, consistent
+        vol = float(np.einsum('ij,ij->i', t[:, 0], np.cross(t[:, 1], t[:, 2])).sum() / 6.0)
+        assert vol > 0                                                                   # faces point outwards
+        assert abs(t[..., 2].max() - cards.JIG_HEIGHT_MM) < 1e-9
+        solid, _ = cards.jig_rects(cols, rows, w, h, gap)
+        for x, y in cards.offsets(cols, rows, w, h, gap):                                # no rail under a card
+            assert all(x1 <= x + 1e-9 or x0 >= x + w - 1e-9 or y1 <= y + 1e-9 or y0 >= y + h - 1e-9
+                       for x0, y0, x1, y1 in solid)
+        assert len(cards.jig_stl(cols, rows, w, h, gap)) == 84 + 50 * len(t)
+    assert cards.JIG_HEIGHT_MM < 1.2                         # the pen passes over the dividers at pen-up height
+    try:
+        cards.jig_stl(1, 2, w, h, 1.0)
+        assert False
+    except ValueError:
+        pass
+
+
 if __name__ == '__main__':
     failed = 0
     tests = [(n, f) for n, f in sorted(globals().items()) if n.startswith('test_') and callable(f)]

@@ -126,6 +126,29 @@ colours. Use it to check a plot in a vector editor, or to drive another plotter 
    Watch the first pen-down closely.
 4. With a combined file, change pens when the screen asks you to.
 
+## Several cards at once
+
+**Paper › Cards on the bed** repeats the design on a grid of precut cards. The file draws every card without
+stopping. With more than one pen, each pen does all the cards before the next pen change, and so does the
+knife if you cut the cards out.
+
+1. Pick the card size, for example **A2 card (5.5 x 4.25 in)**, and click **Fill bed**. It lays the cards
+   sideways if more fit that way. A stock Ender 3 with the default offsets takes two A2 cards.
+2. **Margin** (3 mm) is left blank around each card, so the pen can't run off the card or into the jig.
+3. **Save jig (STL)…** writes a 0.8 mm thick frame for this grid. Print it flat, in any material. It touches
+   the left and front edges of each card. It reaches 10 mm to the left of and in front of the plot origin, so
+   there must be that much flat bed there.
+4. Tape a sheet of paper to the bed, larger than the grid if you can, and plot **Save jig alignment G-code…**
+   on it. Lay the jig's inside edges on the lines and tape the jig down. The paper stays under it.
+5. Push each card into its corner, tape or tack its free edges, and plot.
+
+The pen crosses the jig's dividers at the normal pen-up height, so keep **Pen-up height** at 1.5 mm or more.
+Watch the first move between cards. To cut cards out of a larger sheet, don't use the jig, and set **Gap** to
+at least 4 mm: the knife loops outside each corner. The knife also needs that room at the edge of the bed, so
+two A2 cards can be drawn but not cut out on a stock bed.
+
+For a bigger bed, change `BED_MM` in `config.py` and click **Fill bed** again.
+
 ## Other machines
 
 - **Other Marlin printers**: set `BED_MM` and `GCODE_OFFSET_MM`, then run **Tools › Calibrate pen & knife

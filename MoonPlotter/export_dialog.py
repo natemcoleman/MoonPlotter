@@ -9,7 +9,7 @@ from ui_widgets import swatch_icon
 class ExportDialog(QDialog):
     """rows: list of dicts {pen_id, name, color, strokes, minutes, feed}. Read the result with settings()."""
 
-    def __init__(self, rows, estimate_fn, plot_area_note, parent=None, lift_mm=None, cutout=False, tiles=1):
+    def __init__(self, rows, estimate_fn, plot_area_note, parent=None, lift_mm=None, cutout=False, tiles=1, cards=1):
         super().__init__(parent)
         self.setWindowTitle("Export G-code")
         self.setMinimumWidth(620)
@@ -64,6 +64,8 @@ class ExportDialog(QDialog):
         v.addWidget(self.chk_combine)
         self.chk_cutout = QCheckBox("Cut out the card at the end (drag knife traces the paper's outer edge)" if tiles <= 1
                                     else f"Cut out each of the {tiles} pages at the end (drag knife, page edges)")
+        if cards > 1:
+            self.chk_cutout.setText(f"Cut out each of the {cards} cards at the end (drag knife; not with the jig in place)")
         self.chk_cutout.setChecked(bool(cutout))
         self.chk_cutout.setToolTip("Adds a last tool: pause (M0) to load the cutter blade, then cut round the sheet\n"
                                    "with a small loop outside each corner. Blade depth: Tools > Calibrate pen & knife heights.")

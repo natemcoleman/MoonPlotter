@@ -72,6 +72,7 @@ preview colour.
 | Live plot-time estimate | `main.py` "LIVE PLOT-TIME ESTIMATE" | `exporter.estimate_minutes` |
 | Paper size, orientation, paper colour | `main.py` `update_paper_dims`, `on_paper_color_changed` | `config.PAPER_SIZES`, `PAPER_COLORS` |
 | Tiling (one plot over several pages, hide pages) | `main.py` "TILES" (`tile_layout`, `tile_rects`, `_rebuild_tile_pages`) | export loop in `_export_gcode` |
+| Several cards on the bed, printable card jig, jig alignment sheet | `cards.py` | `main.py` "CARDS" (`card_layout`, `fill_bed_with_cards`, `save_card_jig`), export loop in `_export_gcode` |
 | Pens: list, colours, widths, feed rates, favourites | `config.load_pens` / `save_pens` (`plotter_pens.json`) | `pen_dialog.py` (Tools › Pens), `main.py` "PEN PALETTE" |
 | Pen calibration sheet (line widths, hatch densities) | `calibration.py` | `pen_dialog.py` |
 | Pen-height and knife-depth calibration (Z ladders) | `calibrate_z.py` | `calib_dialog.py`, `config` machine settings (`machine_settings.json`) |
@@ -121,6 +122,7 @@ preview colour.
 | `image_trace.py` | Image → line art (colour reduction, outlines, hatch fill, edges, cut line) |
 | `svg_import.py` | Multi-layer SVG import for Image mode |
 | `city_roads.py` | City road maps: Nominatim boundary lookup, tiled Overpass download, `cities/*.npz` cache, local-metre projection, road classes, clipping (boundary or rectangle), joining pieces into long strokes, crowding measure, title. No Qt. |
+| `cards.py` | Multi-card grid: what fits, repeating and turning a G-code body, jig STL, alignment G-code. No Qt. |
 | `project_io.py` | Project files, presets, colourways, favourites (JSON) |
 | `ui_widgets.py` | `CollapsibleSection`, `LayerPanel`, `SwatchCombo`, `WheelGuard`, `swatch_icon` |
 | `theme.py` | Qt style sheet and matplotlib axes styling |
@@ -144,6 +146,7 @@ preview colour.
 | `PREVIEW ZOOM & PAN`, `INTERACTIVE MOUSE CONTROLS`, `TRACKPAD NAVIGATION` | Preview interaction, drawing tools |
 | `MAP LOGIC (Panning & Zooming)` | Source map, paper size, `switch_planet`, regional overlays, circle mode |
 | `TILES` | Multi-page plots |
+| `CARDS` | The same design on several precut cards |
 | `POINTS OF INTEREST`, `MAP FURNITURE` | Sites, decorations |
 | `STYLE PRESETS`, `PROJECTS`, `recent projects` | Saving and loading |
 | `PENS / CALIBRATION / DATA` | Dialog launchers |
