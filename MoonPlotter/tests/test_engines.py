@@ -728,7 +728,8 @@ def test_watercolor_template_layout():
         assert [z for z, _ in info['samples']] == [z for z, _, _ in info['zones']]
         assert set(np.unique(info['lab'])) <= {z for z, _ in info['samples']}
         boxes = [b for _, b in info['samples']]
-        assert all(b[3] < y0 and b[1] > 0 and b[2] < pw for b in boxes)
+        assert all(b[3] < y0 and b[1] > 0 and b[0] > 0 and b[2] < pw for b in boxes)
+        assert info['title'] == 'test dome' and y1 < ph - 8.0                    # room for the title
         assert all(a[2] <= b[0] or b[2] <= a[0] or a[3] <= b[1] or b[3] <= a[1]
                    for i, a in enumerate(boxes) for b in boxes[i + 1:])
 
@@ -747,12 +748,24 @@ def test_watercolor_colors_and_detail():
 
 def test_watercolor_painted_preview():
     WC, _, info, _ = _watercolor_case()
-    im = WC.painted(info, {WC.WATER: '#0000FF'}, px_per_mm=3.0)
+    im = WC.painted(info, {WC.WATER: ('ultramarine', None, 1.2)}, px_per_mm=3.0)
     assert im.dtype == np.uint8 and im.shape == (645, 570, 3)
     assert (im[2, 2] == 255).all()                                            # the margin stays paper
     x0, y0, x1, y1 = dict(info['samples'])[WC.WATER]
     r, g, b = im[int((215 - (y0 + y1) / 2) * 3), int((x0 + x1) / 2 * 3)]
-    assert b > 200 and r < 50 and g < 50
+    assert b > g > r and r < 120                                              # the paint that was asked for
+
+
+def test_watercolor_paint_mixes():
+    import watercolor as WC
+    assert len(WC.PAINTS) == 18 and set(WC.MIXES) == set(WC.ZONES)
+    for a, b, strength in WC.MIXES.values():
+        assert a in WC.PAINTS and (b is None or b in WC.PAINTS) and 0 < strength <= 1.2
+    colors = [WC.mix_color(m) for m in WC.MIXES.values()]
+    rgb = np.array([[int(c[i:i + 2], 16) for i in (1, 3, 5)] for c in colors], float)
+    apart = np.linalg.norm(rgb[:, None] - rgb[None], axis=2) + 999 * np.eye(len(rgb))
+    assert apart.min() > 15                                                   # no two boxes look the same
+    assert WC.mix_lines(('green deep', 'burnt umber', 0.8)) == ['green deep', '+ burnt umber', 'little water']
 
 
 def test_watercolor_area_limit_and_osm_parsing():

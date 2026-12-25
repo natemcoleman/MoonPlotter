@@ -26,7 +26,7 @@ path from NASA JPL data.</sub></p>
   including black or coloured construction paper with opaque white gel pens. The app chooses a mix of
   your inks for each tone and previews it in true pen colours and line widths.
 - **Watercolor templates.** Pencil outlines of forest, rock and water in sun and shade, over fine contour lines,
-  with sample boxes for 6 to 8 colors, for painting on watercolor paper.
+  with a palette of 6 to 8 paint mixes, for painting on watercolor paper.
 - **Map furniture** in single-stroke plotter lettering: title block, scale bar (miles or km), north arrow,
   coordinate grid and frame. Map lines are blanked behind the text.
 - **Points of interest** for each body, such as Apollo landing sites, Olympus Mons and Lake Tahoe, with

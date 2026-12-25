@@ -31,16 +31,25 @@ FETCH_PAD = 0.15              # extra border downloaded around the selection, so
 FINE_DEM_DEG = 1.5e-4         # elevation at least this fine (~15 m) is never replaced
 
 WATER, FOREST, FOREST_SHADE, FOREST_DEEP, ROCK, ROCK_SHADE, ROCK_DEEP, GLACIER = range(1, 9)
-ZONES = {                     # zone -> (name, paint color shown in the preview)
-    WATER: ("Water", '#8FBFE3'),
-    FOREST: ("Forest", '#CFDFAB'),
-    FOREST_SHADE: ("Forest shade", '#B3C592'),
-    FOREST_DEEP: ("Forest deep shade", '#93A47D'),
-    ROCK: ("Rock", '#F7F2E8'),
-    ROCK_SHADE: ("Rock shade", '#DACDBF'),
-    ROCK_DEEP: ("Rock deep shade", '#AD9C92'),
-    GLACIER: ("Glacier", '#DCEBF4'),
-}
+# The paint set the templates are planned for (Emily Lex Studio, 18 colors): name -> color of a strong wash.
+# Read off a photo of the swatches on the box, so they are close, not exact.
+PAINTS = {
+    'white': '#F6F4E7', 'lemon yellow': '#E5D639', 'yellow middle': '#E4BD25', 'orange yellow': '#D89D34',
+    'yellow ochre': '#B4833B', 'scarlet': '#CC5048', 'vermillion hue': '#D05131', 'rose': '#D16791',
+    'violet': '#6C609B', 'cerulean blue': '#94B8DA', 'ultramarine': '#6882B7', 'prussian blue': '#545F8C',
+    'yellow green': '#83A622', 'permanent green': '#69922A', 'green deep': '#557741', "hooker's green": '#5C8A5B',
+    'burnt umber': '#7A5840', 'lamp black': '#4A5053'}
+ZONES = {WATER: "Water", FOREST: "Forest", FOREST_SHADE: "Forest shade", FOREST_DEEP: "Forest deep shade",
+         ROCK: "Rock", ROCK_SHADE: "Rock shade", ROCK_DEEP: "Rock deep shade", GLACIER: "Glacier"}
+# zone -> (paint, second paint or None, strength). Two paints are mixed 3 parts to 1. Strength 1 is a strong wash.
+MIXES = {WATER: ('cerulean blue', None, 1.0),
+         FOREST: ('permanent green', None, 0.25),
+         FOREST_SHADE: ('green deep', None, 0.45),
+         FOREST_DEEP: ('green deep', 'burnt umber', 0.75),
+         ROCK: ('yellow ochre', None, 0.10),
+         ROCK_SHADE: ('burnt umber', None, 0.30),
+         ROCK_DEEP: ('burnt umber', 'ultramarine', 0.60),
+         GLACIER: ('cerulean blue', None, 0.30)}
 OUTLINE_LAYER, LABEL_LAYER = 'wc_outlines', 'wc_labels'
 LAYERS = (OUTLINE_LAYER, LABEL_LAYER)
 LAYER_LABELS = {OUTLINE_LAYER: 'Watercolor outlines', LABEL_LAYER: 'Watercolor labels & boxes'}
@@ -305,31 +314,103 @@ def features(extent, progress=lambda m: None, retry=True):
 # ---------------------------------------------------------------------------------------------
 # Page layout (paper mm, origin bottom left)
 # ---------------------------------------------------------------------------------------------
-def page_layout(pw, ph, n_boxes, boxes=True, line_mm=0.5):
-    """Map frame (x0, y0, x1, y1) and the sample boxes [(x, y, w, h)] in the band below it."""
+def mix_color(mix):
+    """Screen color of a (paint, second paint, strength) mix. Paints are transparent, so they multiply."""
+    a, b, strength = mix
+
+    def rgb(name):
+        h = PAINTS[name].lstrip('#')
+        return np.array([int(h[i:i + 2], 16) / 255.0 for i in (0, 2, 4)])
+    c = rgb(a) if not b else rgb(a) ** 0.75 * rgb(b) ** 0.25
+    return '#%02X%02X%02X' % tuple(int(round(v * 255)) for v in c ** float(strength))
+
+
+def mix_lines(mix):
+    """How to make the color, one short line each: ['green deep', '+ burnt umber', 'some water']."""
+    a, b, strength = mix
+    water = "little water" if strength > 0.7 else "some water" if strength > 0.35 else "lots of water"
+    return [a] + ([f"+ {b}"] if b else []) + [water]
+
+
+def mix_text(mix):
+    lines = mix_lines(mix)
+    return " ".join(lines[:-1]) + ", " + lines[-1]
+
+
+def page_layout(pw, ph, mixes, line_mm=0.5, title=False):
+    """Laid out like a page of a watercolor book: title, map, then a row of palette boxes with the paints
+    under them. mixes: one per box ([] = no palette). Small sheets get the numbers without the paint names.
+    Returns {'frame': (x0, y0, x1, y1), 'boxes': [(x, y, w, h)], 'recipes': bool, 'heading': y, 'title': y, 'k'}."""
     k = float(np.clip(min(pw, ph) / 190.0, 0.62, 1.4))
     m = max(3.0, 8.0 * k)
-    if not boxes or not n_boxes:
-        return (m, m, pw - m, ph - m), [], k
-    cell_h, box_w, box_h = 12.5 * k, 16.0 * k, 9.5 * k
-    cell_w = max(41.0 * k, box_w + 1.5 + name_width(line_mm, k) + 1.5)
-    cols = int(np.clip((pw - 2 * m) // cell_w, 1, n_boxes))
-    rows = int(np.ceil(n_boxes / cols))
-    top = m + rows * cell_h
-    step = (pw - 2 * m) / cols
-    cells = [(m + (i % cols) * step, top - (i // cols + 1) * cell_h, box_w, box_h) for i in range(n_boxes)]
-    return (m, top + 1.0, pw - m, ph - m), cells, k
+    small, big, _, _ = caps(line_mm, k)
+    top = ph - m
+    title_y = top - title_cap(line_mm, k)
+    if title:
+        top = title_y - 4.0 * k
+    out = {'frame': (m, m, pw - m, top), 'boxes': [], 'recipes': False, 'heading': None,
+           'title': title_y if title else None, 'k': k}
+    n = len(mixes)
+    if not n:
+        return out
+    size, gap, line = 13.0 * k, 1.2 * k, 1.75 * small
+    widest = max(vector_text(t, 0, 0, small)[1][2] for x in mixes for t in mix_lines(x)) + 1.0
+    lines = max(len(mix_lines(x)) for x in mixes)
+    recipes, cols = True, int(min(n, (pw - 2 * m + 1.0) // widest))
+    cell_h = size + gap + big + lines * line + 2.0 * k
+    if cols < 1 or np.ceil(n / cols) * cell_h > 0.32 * ph:
+        recipes, cols, cell_h = False, int(min(n, (pw - 2 * m) // (size * 1.25))), size + gap + big + 1.5 * k
+    rows = int(np.ceil(n / cols))
+    cols = int(np.ceil(n / rows))                         # 4 + 3 boxes rather than 6 + 1
+    step = min((pw - 2 * m) / cols, 24.0 * k if not recipes else 1e9)
+    y = m + rows * cell_h
+    for i in range(n):
+        in_row = min(cols, n - i // cols * cols)
+        cx = pw / 2.0 + (i % cols - (in_row - 1) / 2.0) * step
+        out['boxes'].append((cx - size / 2.0, y - i // cols * cell_h - size, size, size))
+    out['recipes'] = recipes
+    out['heading'] = y + 2.5 * k
+    out['frame'] = (m, y + 2.5 * k + small + 3.0 * k, pw - m, top)
+    return out
 
 
 def caps(line_mm, k):
-    """Capital heights that this pencil can letter: (box name, box number, place, small)."""
+    """Capital heights that this pencil can letter: (paint name, box number, place, small)."""
     lo = min_cap_for_pen(line_mm) * 0.8
-    return max(lo, 1.6 * k), max(lo, 2.5 * k), max(lo, 2.1 * k), max(lo, 1.6 * k)
+    return max(lo, 1.6 * k), max(lo, 2.3 * k), max(lo, 2.1 * k), max(lo, 1.6 * k)
 
 
-def name_width(line_mm, k):
-    cap = caps(line_mm, k)[0]
-    return max(vector_text(n, 0, 0, cap)[1][2] for n, _ in ZONES.values())
+def title_cap(line_mm, k):
+    return max(min_cap_for_pen(line_mm), 5.0 * k)
+
+
+def spaced_text(text, cx, y, cap, room):
+    """Centered lettering with some air between the letters, narrowed if it is wider than 'room' mm."""
+    for air in (0.25, 0.1, 0.0):
+        x, out = 0.0, []
+        for ch in text:
+            t, b = vector_text(ch, 0, 0, cap) if ch.strip() else ([], None)
+            if b is None:
+                x += 0.6 * cap
+                continue
+            out += [p + [x - b[0], 0.0] for p in t]
+            x += b[2] - b[0] + (0.22 + air) * cap
+        width = x - (0.22 + air) * cap
+        if width <= room:
+            break
+    squeeze = min(1.0, room / max(width, 1e-6))
+    return [(p - [width / 2.0, 0.0]) * [squeeze, squeeze] + [cx, y] for p in out]
+
+
+def auto_title(feats, extent):
+    """The best-known, highest summit in the middle half of the map, in lower case like a book page."""
+    cx, cy = (extent[0] + extent[1]) / 2.0, (extent[2] + extent[3]) / 2.0
+    near = []
+    for p in (feats or {}).get('peaks', []):
+        d = max(abs(p['lon'] - cx) / (extent[1] - extent[0]), abs(p['lat'] - cy) / (extent[3] - extent[2]))
+        if p['name'] and d < 0.25:
+            near.append((not p['known'], -(p['ele_m'] or 0.0), d, p['name']))
+    return min(near)[3].lower() if near else ""
 
 
 # ---------------------------------------------------------------------------------------------
@@ -485,7 +566,7 @@ def color_areas(grid, dem_m, dem_extent, cover, cover_extent, feats, min_mm2=7.0
 
 
 def zone_name(zone, areas):
-    n = ZONES[zone][0]
+    n = ZONES[zone]
     return n if areas['woods'] else n.replace("Forest", "Grass")
 
 
@@ -657,25 +738,31 @@ def trim_segments(segments, grid, areas, clear, interval_ft, index_every):
 # The whole template
 # ---------------------------------------------------------------------------------------------
 def build(segments, dem_m, dem_extent, cover, cover_extent, feats, extent, pw, ph, opts):
-    """opts: pen, line_mm, colors (6-8), min_mm2, numbers, boxes, interval_ft, index_every.
+    """opts: pen, line_mm, colors (6-8), min_mm2, numbers, boxes, mixes {zone: mix}, show_title, title
+    ('' = automatic), interval_ft, index_every.
     segments: the strokes drawn so far (contours...). feats None = OpenStreetMap was unavailable.
     Returns (all segments, info); info feeds the painted preview."""
     from shapely.geometry import LineString
     from shapely.ops import unary_union
     line_mm = float(opts.get('line_mm', 0.5))
     boxes = opts.get('boxes', True)
+    mixes = {**MIXES, **(opts.get('mixes') or {})}
+    title = (opts.get('title') or auto_title(feats, extent)) if opts.get('show_title', True) else ""
+
+    def layout(zones):
+        return page_layout(pw, ph, [mixes[z] for z in zones] if boxes else [], line_mm, bool(title))
     # The number of rows of boxes sets the frame, and the frame sets which colors occur: start with all of them.
-    frame, cells, k = page_layout(pw, ph, len(ZONES), boxes, line_mm)
+    page = layout(ZONES)
     for _ in range(2):
-        grid = _Grid(extent, pw, ph, frame)
+        grid = _Grid(extent, pw, ph, page['frame'])
         areas = color_areas(grid, dem_m, dem_extent, cover, cover_extent, feats, opts.get('min_mm2', 7.0),
                             opts.get('colors', 8))
         # streams too narrow to be an area are painted as a line, so they need the water box as well
         used = [z for z in ZONES if (areas['lab'] == z).any() or (z == WATER and feats and feats['rivers'])]
-        new_frame, cells, k = page_layout(pw, ph, len(used), boxes, line_mm)
-        if np.allclose(new_frame, frame):
+        page, before = layout(used), page
+        if np.allclose(page['frame'], before['frame']):
             break
-        frame = new_frame
+    k = page['k']
     lab = areas['lab']
     grid_frame = grid.frame
     number = {z: i for i, z in enumerate(used, 1)}
@@ -706,12 +793,18 @@ def build(segments, dem_m, dem_extent, cover, cover_extent, feats, extent, pw, p
     lines.append(np.array([[x0, y0], [x1, y0], [x1, y1], [x0, y1], [x0, y0]]))
 
     cap_name, cap_num, _, _ = caps(line_mm, k)
+    if title:
+        label_strokes += spaced_text(title, pw / 2.0, page['title'], title_cap(line_mm, k), x1 - x0)
+    if page['boxes']:
+        label_strokes += spaced_text("COLOR PALETTE", pw / 2.0, page['heading'], cap_name, x1 - x0)
     samples = []
-    for z, (x, y, w, h) in zip(used, cells):
+    for z, (x, y, w, h) in zip(used, page['boxes']):
         samples.append((z, (x, y, x + w, y + h)))
         label_strokes.append(np.array([[x, y], [x + w, y], [x + w, y + h], [x, y + h], [x, y]]))
-        label_strokes += vector_text(str(number[z]), x + w + 1.5, y + h - cap_num, cap_num)[0]
-        label_strokes += vector_text(zone_name(z, areas), x + w + 1.5, y + 0.6 * k, cap_name)[0]
+        base = y - 1.2 * k - cap_num
+        label_strokes += vector_text(str(number[z]), x + w / 2.0, base, cap_num, anchor='center')[0]
+        for i, text in enumerate(mix_lines(mixes[z]) if page['recipes'] else [], 1):
+            label_strokes += vector_text(text, x + w / 2.0, base - i * 1.75 * cap_name, cap_name, anchor='center')[0]
 
     fr = PaperFrame(extent, pw, ph, False, 'Earth')
     out = trim_segments(segments, grid, areas, clear, float(opts['interval_ft']), int(opts.get('index_every') or 0))
@@ -720,12 +813,12 @@ def build(segments, dem_m, dem_extent, cover, cover_extent, feats, extent, pw, p
                 for p in group if len(p) >= 2]
     n_areas = sum(nd.label(lab == z)[1] for z in used)
     info = {'lab': lab.astype(np.uint8), 'hs': areas['hs'].astype(np.float32), 'frame': grid_frame, 'samples': samples,
-            'streams': streams, 'extent': list(extent), 'pw': pw, 'ph': ph, 'n_areas': n_areas,
+            'title': title, 'streams': streams, 'extent': list(extent), 'pw': pw, 'ph': ph, 'n_areas': n_areas,
             'zones': [(z, number[z], zone_name(z, areas)) for z in used]}
     return out, info
 
 
-def painted(info, colors=None, paper='#FFFFFF', px_per_mm=5.0, max_px=2400):
+def painted(info, mixes=None, paper='#FFFFFF', px_per_mm=5.0, max_px=2400):
     """The sheet as it might look painted: RGB uint8, whole page, first row at the top."""
     from PIL import Image, ImageDraw
     pw, ph = info['pw'], info['ph']
@@ -752,8 +845,8 @@ def painted(info, colors=None, paper='#FFFFFF', px_per_mm=5.0, max_px=2400):
         zone[q] = z
         strength[q] = np.linspace(1.5, 0.45, q[1].stop - q[1].start)     # strong to watery
     table = np.ones((max(ZONES) + 1, 3), np.float32)
-    for z, (_, c) in ZONES.items():
-        c = (colors or {}).get(z, c).lstrip('#')
+    for z, mix in {**MIXES, **(mixes or {})}.items():
+        c = mix_color(mix).lstrip('#')
         table[z] = [max(1, int(c[i:i + 2], 16)) / 255.0 for i in (0, 2, 4)]
     base = np.array([int(paper.lstrip('#')[i:i + 2], 16) / 255.0 for i in (0, 2, 4)], np.float32)
     return (np.clip(base * table[zone] ** strength[..., None], 0, 1) * 255.0 + 0.5).astype(np.uint8)

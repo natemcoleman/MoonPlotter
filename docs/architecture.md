@@ -122,7 +122,7 @@ preview colour.
 | `image_trace.py` | Image → line art (colour reduction, outlines, hatch fill, edges, cut line) |
 | `svg_import.py` | Multi-layer SVG import for Image mode |
 | `city_roads.py` | City road maps: Nominatim boundary lookup, tiled Overpass download, `cities/*.npz` cache, local-metre projection, road classes, clipping (boundary or rectangle), joining pieces into long strokes, crowding measure, title. No Qt. |
-| `watercolor.py` | Watercolor templates: elevation, land cover and OpenStreetMap download and cache (`watercolor/`), color areas, shared outlines, names, numbers, sample boxes, painted preview image. No Qt. |
+| `watercolor.py` | Watercolor templates: elevation, land cover and OpenStreetMap download and cache (`watercolor/`), color areas, shared outlines, names, numbers, paint mixes (`PAINTS`, `MIXES`), page layout with title and palette, painted preview image. No Qt. |
 | `project_io.py` | Project files, presets, colourways, favourites (JSON) |
 | `ui_widgets.py` | `CollapsibleSection`, `LayerPanel`, `SwatchCombo`, `WheelGuard`, `swatch_icon` |
 | `theme.py` | Qt style sheet and matplotlib axes styling |

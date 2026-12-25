@@ -156,16 +156,20 @@ Earth only. Tick **Watercolor template** and draw a close-up, best 3 to 5 miles 
 plotter draws the outlines of 6 to 8 colors, and you paint them. Forest and bare rock each get a sunlit, a
 shaded and a deep shade color; water and glaciers have their own. Contour lines carry the shape of the ground.
 
-<p align="center"><img src="images/watercolor_half_dome.png" width="50%" alt="Watercolor template of Half Dome with the painted preview and sample boxes"></p>
+<p align="center"><img src="images/watercolor_half_dome.png" width="50%" alt="Watercolor template of Half Dome with the painted preview, title and color palette"></p>
 
 - **Outlines drawn with**: the tool for outlines, names and boxes, a pencil by default. Ticking the template also
   sets the contour pens to **Stabilo Brown**; pick another in **Contours** if you like. Unticking it brings your
   earlier pens back. Many fineliners run when they get wet: see [Pens and paper](pens-and-paper.md#watercolor-paper).
-- **Most colors to use**: 6 to 8. The map may need fewer; colors it doesn't use get no sample box.
-- **Colors**: double-click one to match your own paint. This only changes the preview.
+- **Most colors to use**: 6 to 8. The map may need fewer; colors it doesn't use get no palette box.
+- **Colors**: each one is a paint, or 3 parts of one paint to 1 part of another, with little, some or lots of
+  water. They come from the 18 paints of the Emily Lex Studio set. Double-click a color to mix it from other
+  paints; the preview and the names on the sheet change with it.
 - **Smallest area to paint**: smaller areas join their neighbours. Slide right for an easier painting.
-- **Number the areas** and **Sample boxes below the map**: the numbers match the boxes. Areas too small for a
-  number go without. Use the boxes to try each color from strong to watery.
+- **Title above the map**: type one, or leave it empty for the name of the main summit.
+- **Number the areas** and **Color palette below the map**: a row of boxes to try each color in, with its number
+  and paints underneath. Sheets too small for the paint names get only the numbers; the paints are still listed
+  in the app. Areas too small for a number go without.
 - **Preview as painted**: shows the paint on screen. It is never plotted.
 
 The first draw of a place downloads its elevation, land cover, and lakes, rivers and peaks, then keeps them. See

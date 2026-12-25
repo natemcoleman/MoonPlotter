@@ -14,7 +14,7 @@ STYLE_KEYS = [
     'fill_on', 'pattern', 'tone_source', 'inks', 'mono_pen', 'spacing', 'tone', 'auto_contrast', 'join',
     'deco_title', 'deco_scale', 'deco_north', 'deco_graticule', 'deco_frame', 'site_labels', 'deco_text_size', 'deco_scale_units',
     'deco_sub_planet', 'deco_sub_coords', 'deco_sub_interval',
-    'wc_on', 'wc_pen', 'wc_colors', 'wc_min', 'wc_numbers', 'wc_boxes', 'wc_preview',
+    'wc_on', 'wc_pen', 'wc_colors', 'wc_min', 'wc_title', 'wc_numbers', 'wc_boxes', 'wc_preview',
 ]
 
 BUILTIN_PRESETS = {

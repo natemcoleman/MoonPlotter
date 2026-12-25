@@ -412,6 +412,57 @@ class _BordersLoad(QThread):
             self.done.emit()
 
 
+class _PaintMixDialog(QDialog):
+    """One color of a watercolor template: a paint, an optional second one, and how much water."""
+
+    def __init__(self, name, mix, default, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle(f"Mix for {name.lower()}")
+        self.first, self.second = QComboBox(), QComboBox()
+        self.second.addItem("(none)", None)
+        for paint, color in WC.PAINTS.items():
+            for cb in (self.first, self.second):
+                cb.addItem(swatch_icon([color]), paint, paint)
+        self.strength = QSlider(Qt.Orientation.Horizontal)
+        self.strength.setRange(5, 120)
+        self.swatch = QLabel()
+        self.swatch.setMinimumSize(220, 60)
+        self.swatch.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        grid = QGridLayout(self)
+        for r, (text, w) in enumerate((("Paint", self.first), ("Add a little (1 part to 3)", self.second),
+                                       ("Watery \u2190 \u2192 strong", self.strength))):
+            grid.addWidget(QLabel(text), r, 0)
+            grid.addWidget(w, r, 1)
+        grid.addWidget(self.swatch, 3, 0, 1, 2)
+        row = QHBoxLayout()
+        for text, slot in (("Reset", lambda: self._show(default)), ("Cancel", self.reject), ("OK", self.accept)):
+            b = QPushButton(text)
+            b.clicked.connect(lambda _, s=slot: s())
+            row.addWidget(b)
+        b.setDefault(True)
+        grid.addLayout(row, 4, 0, 1, 2)
+        self.first.currentIndexChanged.connect(lambda _: self._update())
+        self.second.currentIndexChanged.connect(lambda _: self._update())
+        self.strength.valueChanged.connect(lambda _: self._update())
+        self._show(mix)
+
+    def _show(self, mix):
+        self.first.setCurrentIndex(self.first.findData(mix[0]))
+        self.second.setCurrentIndex(self.second.findData(mix[1]) if mix[1] else 0)
+        self.strength.setValue(int(round(mix[2] * 100)))
+        self._update()
+
+    def mix(self):
+        a, b = self.first.currentData(), self.second.currentData()
+        return a, (b if b != a else None), self.strength.value() / 100.0
+
+    def _update(self):
+        c = WC.mix_color(self.mix())
+        self.swatch.setStyleSheet(f"background: {c}; color: {'#000' if ink_lightness(c) > 0.5 else '#FFF'};"
+                                  " border: 1px solid #888;")
+        self.swatch.setText(WC.mix_text(self.mix()))
+
+
 class PlotterApp(QMainWindow):
     def __init__(self):
         super().__init__()
@@ -1560,7 +1611,7 @@ class PlotterApp(QMainWindow):
     # --- WATERCOLOR TEMPLATE (Color section; the engine is watercolor.py) ---
     def _build_watercolor_controls(self):
         self.wc_info = None                   # last template: areas, frame, sample boxes (see watercolor.build)
-        self.wc_paints = {}                   # zone -> colour picked by the user (preview only)
+        self.wc_mixes = {}                    # zone -> (paint, second paint or None, strength) chosen by the user
         self._wc_pens_before = None           # contour pens to go back to when the template is switched off
         self._wc_section_was_on = True        # Color section state to go back to, likewise
         self.chk_wc = self.sec_fill.add(QCheckBox("Watercolor template"))
@@ -1587,10 +1638,12 @@ class PlotterApp(QMainWindow):
 
         self.list_wc_colors = QListWidget()
         self.list_wc_colors.setObjectName("inkList")
-        self.list_wc_colors.setFixedHeight(190)
+        self.list_wc_colors.setFixedHeight(230)
+        self.list_wc_colors.setWordWrap(True)
+        self.list_wc_colors.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.list_wc_colors.itemDoubleClicked.connect(self._pick_wc_color)
         v.addWidget(self._field("Colors", self.list_wc_colors,
-                                "Double-click a color to match your paints. It only changes the preview."))
+                                "Double-click a color to mix it from other paints."))
 
         self.slider_wc_min = QSlider(Qt.Orientation.Horizontal)
         self.slider_wc_min.setRange(3, 60)
@@ -1600,18 +1653,26 @@ class PlotterApp(QMainWindow):
         v.addWidget(self._field("Smallest area to paint", self._slider_row(self.slider_wc_min, lab2),
                                 "Slide right for fewer, bigger areas."))
 
+        self.chk_wc_title = QCheckBox("Title above the map")
+        self.txt_wc_title = QLineEdit()
+        self.txt_wc_title.setPlaceholderText("Automatic: the main summit")
+        self.txt_wc_title.textChanged.connect(lambda _: None if self._loading else self.recalc_timer.start(600))
+        self.chk_wc_title.toggled.connect(self.txt_wc_title.setVisible)
         self.chk_wc_numbers = QCheckBox("Number the areas")
-        self.chk_wc_boxes = QCheckBox("Sample boxes below the map")
+        self.chk_wc_boxes = QCheckBox("Color palette below the map")
         self.chk_wc_preview = QCheckBox("Preview as painted")
         self.chk_wc_preview.setToolTip("Shows the paint on screen. Only the pencil and pen lines are plotted.")
-        for c in (self.chk_wc_numbers, self.chk_wc_boxes, self.chk_wc_preview):
+        for c in (self.chk_wc_title, self.chk_wc_numbers, self.chk_wc_boxes, self.chk_wc_preview):
             c.setChecked(True)
             v.addWidget(c)
+            if c is self.chk_wc_title:
+                v.addWidget(self.txt_wc_title)
         self.sec_fill.add(self.widget_wc)
         self._fill_wc_colors()
 
         self.chk_wc.toggled.connect(self._on_watercolor_toggled)
         self.combo_wc_pen.currentIndexChanged.connect(lambda _: self.recalc_timer.start(150))
+        self.chk_wc_title.toggled.connect(self.trigger_recalc)
         self.chk_wc_numbers.toggled.connect(self.trigger_recalc)
         self.chk_wc_boxes.toggled.connect(self.trigger_recalc)
         self.chk_wc_preview.toggled.connect(lambda _: None if self._loading else self.render_canvas())
@@ -1625,7 +1686,8 @@ class PlotterApp(QMainWindow):
         pen = self.combo_wc_pen.currentData() or 'pencil'
         return {'pen': pen, 'line_mm': self._pen_line_mm(pen), 'colors': self.slider_wc_colors.value(),
                 'min_mm2': self.slider_wc_min.value(), 'numbers': self.chk_wc_numbers.isChecked(),
-                'boxes': self.chk_wc_boxes.isChecked()}
+                'boxes': self.chk_wc_boxes.isChecked(), 'mixes': dict(self.wc_mixes),
+                'show_title': self.chk_wc_title.isChecked(), 'title': self.txt_wc_title.text().strip()}
 
     def _on_watercolor_toggled(self, on):
         """The template needs its section and the contours on, and contours in a fine brown pen look like the
@@ -1654,24 +1716,26 @@ class PlotterApp(QMainWindow):
 
     def _fill_wc_colors(self):
         """Lists the colors: all of them before the first draw, then those this map uses, numbered as on paper."""
-        zones = self.wc_info['zones'] if self.wc_info else [(z, i, WC.ZONES[z][0]) for i, z in enumerate(WC.ZONES, 1)]
+        zones = self.wc_info['zones'] if self.wc_info else [(z, i, WC.ZONES[z]) for i, z in enumerate(WC.ZONES, 1)]
         self.list_wc_colors.clear()
         for z, number, name in zones:
-            it = QListWidgetItem(swatch_icon([self.wc_paints.get(z, WC.ZONES[z][1])]), f"{number}   {name}")
+            mix = self.wc_mixes.get(z, WC.MIXES[z])
+            it = QListWidgetItem(swatch_icon([WC.mix_color(mix)]), f"{number}   {name}: {WC.mix_text(mix)}")
+            it.setToolTip(it.text())
             it.setData(Qt.ItemDataRole.UserRole, z)
             self.list_wc_colors.addItem(it)
 
     def _pick_wc_color(self, item):
         z = item.data(Qt.ItemDataRole.UserRole)
-        c = QColorDialog.getColor(QColor(self.wc_paints.get(z, WC.ZONES[z][1])), self, "Paint color")
-        if c.isValid():
-            self.wc_paints[z] = c.name().upper()
+        dlg = _PaintMixDialog(WC.ZONES[z], self.wc_mixes.get(z, WC.MIXES[z]), WC.MIXES[z], self)
+        if dlg.exec() == QDialog.DialogCode.Accepted:
+            self.wc_mixes[z] = dlg.mix()
             self._fill_wc_colors()
-            self.render_canvas()
+            self.trigger_recalc()                        # the paint names are lettered on the sheet
 
     def _draw_wc_preview(self):
         if self.wc_info and self.chk_wc_preview.isChecked() and not self.mission_mode and not self.calibration_mode:
-            self.ax_prev.imshow(WC.painted(self.wc_info, self.wc_paints, self.current_paper_color()),
+            self.ax_prev.imshow(WC.painted(self.wc_info, self.wc_mixes, self.current_paper_color()),
                                 extent=self.wc_info['extent'], origin='upper', aspect='auto',
                                 interpolation='bilinear', zorder=1)
             mid_lat = np.radians((self.current_view_extent[2] + self.current_view_extent[3]) / 2)
@@ -4555,6 +4619,7 @@ class PlotterApp(QMainWindow):
             'cut_colours': (self.chk_cut_colours, 'check'), 'cut_colour_every': (self.spin_cut_colour_every, 'value'),
             'wc_on': (self.chk_wc, 'check'), 'wc_pen': (self.combo_wc_pen, 'data'),
             'wc_colors': (self.slider_wc_colors, 'value'), 'wc_min': (self.slider_wc_min, 'value'),
+            'wc_title': (self.chk_wc_title, 'check'), 'wc_title_text': (self.txt_wc_title, 'text'),
             'wc_numbers': (self.chk_wc_numbers, 'check'), 'wc_boxes': (self.chk_wc_boxes, 'check'),
             'wc_preview': (self.chk_wc_preview, 'check'),
             'ski_run_pen': (self.combo_ski_run_pen, 'data'), 'ski_lift_pen': (self.combo_ski_lift_pen, 'data'),
@@ -4683,7 +4748,7 @@ class PlotterApp(QMainWindow):
                          'style': self.combo_system_style.currentIndex(),
                          'moons': self.chk_sys_moons.isChecked(), 'stars': self.chk_sys_stars.isChecked(),
                          'rays': self.chk_sys_rays.isChecked(), 'frame': self.chk_sys_frame.isChecked()},
-            'wc_paints': {str(k): v for k, v in self.wc_paints.items()},
+            'wc_mixes': {str(k): list(v) for k, v in self.wc_mixes.items()},
             'image': self._image_state(),
             'city': self._city_state(),
             'preview_view': [list(self.ax_prev.get_xlim()), list(self.ax_prev.get_ylim())] if self.has_drawn else None,
@@ -4731,7 +4796,7 @@ class PlotterApp(QMainWindow):
             self.paper_name = self.combo_paper.currentText()
             self.update_paper_dims()
             self._set_widget_state(dict({'wc_on': False}, **st))         # older projects have no template
-            self.wc_paints = {int(k): v for k, v in (st.get('wc_paints') or {}).items()}
+            self.wc_mixes = {int(k): tuple(v) for k, v in (st.get('wc_mixes') or {}).items()}
             self._fill_wc_colors()
             self.combo_region.setCurrentText(st.get('region', "None (Plot Full Selection)"))
             i = self.combo_scale.findText(st.get('map_scale') or '')
