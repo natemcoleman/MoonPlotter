@@ -20,7 +20,7 @@ to it on start-up, so the app can be launched from anywhere.
 | `decorations.py` | Title block, scale bar, north arrow, graticule, frame, and the text-blanking masks |
 | `stroke_font.py` | Hershey single-stroke lettering (fonts are read from the installed vpype package) |
 | `sites.py` | Points of interest for each body |
-| `regions.py` | Regional rasters: registry, remote fetch (windowed GeoTIFF, Copernicus tiles, XYZ tiles) and GeoTIFF import |
+| `regions.py` | Regional rasters: registry, remote fetch (windowed GeoTIFF, Copernicus and USGS 3DEP tiles, XYZ tiles) and GeoTIFF import |
 | `net.py` | HTTP download with fallbacks for HTTPS-inspecting networks |
 | `missions.py` | Mission catalogue, JPL Horizons download and cache, planet orbits from Keplerian elements |
 | `mission_plot.py` | Lays out a mission chart in paper millimetres: compressed scale, orbits, paths, label placement |
@@ -34,6 +34,7 @@ to it on start-up, so the app can be launched from anywhere.
 | `ski.py` | Ski resort runs and lifts from OpenStreetMap (Overpass), cached in `ski_resorts/` |
 | `svg_import.py` | Multi-layer SVG import, scaled and centred on the paper |
 | `city_roads.py` | City road maps from OpenStreetMap: city lookup, tiled download and cache, road classes, clipping, joining pieces into long strokes, crowding check. No Qt. |
+| `watercolor.py` | Watercolor templates: elevation, land cover and OpenStreetMap download and cache (`watercolor/`), color areas, shared outlines, names, numbers, sample boxes, painted preview image. No Qt. |
 | `system_diagram.py` | The poster-style all-planets Solar System diagram |
 | `layer_cut.py` | Layered cardstock cut-outs: height bands, pen marks, packing pieces on sheets, knife paths |
 | `calibrate_z.py`, `calib_dialog.py` | Pen-height and knife-depth test plots, and the **Tools › Calibrate pen & knife heights** dialog (`machine_settings.json`) |

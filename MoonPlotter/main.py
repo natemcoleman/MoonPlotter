@@ -140,7 +140,9 @@ import svg_import
 import lakes
 import layer_cut
 import city_roads as CR
+import watercolor as WC
 LAYER_LABELS.update(CR.LAYER_LABELS)
+LAYER_LABELS.update(WC.LAYER_LABELS)
 from workers import clear_dem_cache
 
 # Cache for UI map previews
@@ -1043,9 +1045,10 @@ class PlotterApp(QMainWindow):
         self.lbl_contour_hdr = self.sec_contours      # kept for older code paths
         vbox.addWidget(self.sec_contours)
 
-        # ---------- FILL / HATCHING LAYER ----------
-        self.sec_fill = CollapsibleSection("Fill / Hatching", expanded=False, checkable=True, checked=False)
+        # ---------- COLOR LAYER (hatched fill, or a watercolor template) ----------
+        self.sec_fill = CollapsibleSection("Color", expanded=False, checkable=True, checked=False)
         self.sec_fill.enabled_changed.connect(self.on_layers_changed)
+        self._build_watercolor_controls()
         self.combo_hatch = QComboBox()
         self.combo_hatch.addItems(STRATEGIES)
         self.combo_hatch.currentTextChanged.connect(lambda _: (self.context_ui_update(), self.recalc_timer.start(150)))
@@ -1213,7 +1216,7 @@ class PlotterApp(QMainWindow):
             sec_adv.add(w)
         self.lbl_adv_contours = adv_header("Contours")
         sec_adv.add(self.chk_tanaka)
-        self.lbl_adv_fill = adv_header("Fill / hatching")
+        self.lbl_adv_fill = adv_header("Color")
         sec_adv.add(self.chk_auto_contrast)
         sec_adv.add(self.chk_join)
         vbox.addWidget(sec_adv)
@@ -1554,6 +1557,137 @@ class PlotterApp(QMainWindow):
         self.context_ui_update()
         self._update_fav_stars()
 
+    # --- WATERCOLOR TEMPLATE (Color section; the engine is watercolor.py) ---
+    def _build_watercolor_controls(self):
+        self.wc_info = None                   # last template: areas, frame, sample boxes (see watercolor.build)
+        self.wc_paints = {}                   # zone -> colour picked by the user (preview only)
+        self._wc_pens_before = None           # contour pens to go back to when the template is switched off
+        self._wc_section_was_on = True        # Color section state to go back to, likewise
+        self.chk_wc = self.sec_fill.add(QCheckBox("Watercolor template"))
+        self.chk_wc.setToolTip("Outlines to paint instead of hatching: forest, rock and water, each in sun and shade.\n"
+                               "For close-ups, about 3 to 5 miles across.")
+        self.lbl_wc_hint = self.sec_fill.add(QLabel("Draws outlines for you to paint. Best 3 to 5 miles wide."))
+        self.lbl_wc_hint.setObjectName("hint")
+        self.lbl_wc_hint.setWordWrap(True)
+        self.widget_wc = QWidget()
+        v = QVBoxLayout(self.widget_wc)
+        v.setContentsMargins(0, 0, 0, 0)
+        v.setSpacing(6)
+        self.combo_wc_pen = QComboBox()
+        v.addWidget(self._field("Outlines drawn with", self.combo_wc_pen,
+                                "Contour lines use the pens in the Contours section."))
+
+        self.slider_wc_colors = QSlider(Qt.Orientation.Horizontal)
+        self.slider_wc_colors.setRange(6, 8)
+        self.slider_wc_colors.setPageStep(1)
+        self.slider_wc_colors.setValue(8)
+        lab = QLabel("8")
+        self.slider_wc_colors.valueChanged.connect(lambda n, l=lab: (l.setText(str(n)), self.recalc_timer.start(300)))
+        v.addWidget(self._field("Most colors to use", self._slider_row(self.slider_wc_colors, lab)))
+
+        self.list_wc_colors = QListWidget()
+        self.list_wc_colors.setObjectName("inkList")
+        self.list_wc_colors.setFixedHeight(190)
+        self.list_wc_colors.itemDoubleClicked.connect(self._pick_wc_color)
+        v.addWidget(self._field("Colors", self.list_wc_colors,
+                                "Double-click a color to match your paints. It only changes the preview."))
+
+        self.slider_wc_min = QSlider(Qt.Orientation.Horizontal)
+        self.slider_wc_min.setRange(3, 60)
+        self.slider_wc_min.setValue(7)
+        lab2 = QLabel("7 mm²")
+        self.slider_wc_min.valueChanged.connect(lambda n, l=lab2: (l.setText(f"{n} mm²"), self.recalc_timer.start(400)))
+        v.addWidget(self._field("Smallest area to paint", self._slider_row(self.slider_wc_min, lab2),
+                                "Slide right for fewer, bigger areas."))
+
+        self.chk_wc_numbers = QCheckBox("Number the areas")
+        self.chk_wc_boxes = QCheckBox("Sample boxes below the map")
+        self.chk_wc_preview = QCheckBox("Preview as painted")
+        self.chk_wc_preview.setToolTip("Shows the paint on screen. Only the pencil and pen lines are plotted.")
+        for c in (self.chk_wc_numbers, self.chk_wc_boxes, self.chk_wc_preview):
+            c.setChecked(True)
+            v.addWidget(c)
+        self.sec_fill.add(self.widget_wc)
+        self._fill_wc_colors()
+
+        self.chk_wc.toggled.connect(self._on_watercolor_toggled)
+        self.combo_wc_pen.currentIndexChanged.connect(lambda _: self.recalc_timer.start(150))
+        self.chk_wc_numbers.toggled.connect(self.trigger_recalc)
+        self.chk_wc_boxes.toggled.connect(self.trigger_recalc)
+        self.chk_wc_preview.toggled.connect(lambda _: None if self._loading else self.render_canvas())
+
+    def watercolor_on(self):
+        return (self.chk_wc.isChecked() and self.sec_fill.is_enabled() and self.active_planet == 'Earth'
+                and not self.mission_mode and not self.chk_circle.isChecked() and not self.selected_lake()
+                and not self.cut_mode())
+
+    def watercolor_options(self):
+        pen = self.combo_wc_pen.currentData() or 'pencil'
+        return {'pen': pen, 'line_mm': self._pen_line_mm(pen), 'colors': self.slider_wc_colors.value(),
+                'min_mm2': self.slider_wc_min.value(), 'numbers': self.chk_wc_numbers.isChecked(),
+                'boxes': self.chk_wc_boxes.isChecked()}
+
+    def _on_watercolor_toggled(self, on):
+        """The template needs its section and the contours on, and contours in a fine brown pen look like the
+        classic maps. Switching it off brings the earlier contour pens back."""
+        if not self._loading:
+            combos = (self.combo_contour_pen, self.combo_index_pen)
+            brown = [cb.findData('stabilo_brown') for cb in combos]
+            if on:
+                self._wc_section_was_on = self.sec_fill.is_enabled()
+                self.sec_fill.enable_box.setChecked(True)
+                self.sec_contours.enable_box.setChecked(True)
+                if min(brown) >= 0:
+                    self._wc_pens_before = [cb.currentData() for cb in combos]
+                    for cb, i in zip(combos, brown):
+                        cb.setCurrentIndex(i)
+            else:
+                if not self._wc_section_was_on:          # don't start a hatched fill nobody asked for
+                    self.sec_fill.enable_box.setChecked(False)
+                for cb, pen in zip(combos, self._wc_pens_before or ()):
+                    if cb.currentData() == 'stabilo_brown' and cb.findData(pen) >= 0:
+                        cb.setCurrentIndex(cb.findData(pen))
+                self._wc_pens_before = None
+            if not self.interval_manual:
+                self.interval_auto_done = False          # a template wants more contour lines than a plain map
+        self.on_layers_changed()
+
+    def _fill_wc_colors(self):
+        """Lists the colors: all of them before the first draw, then those this map uses, numbered as on paper."""
+        zones = self.wc_info['zones'] if self.wc_info else [(z, i, WC.ZONES[z][0]) for i, z in enumerate(WC.ZONES, 1)]
+        self.list_wc_colors.clear()
+        for z, number, name in zones:
+            it = QListWidgetItem(swatch_icon([self.wc_paints.get(z, WC.ZONES[z][1])]), f"{number}   {name}")
+            it.setData(Qt.ItemDataRole.UserRole, z)
+            self.list_wc_colors.addItem(it)
+
+    def _pick_wc_color(self, item):
+        z = item.data(Qt.ItemDataRole.UserRole)
+        c = QColorDialog.getColor(QColor(self.wc_paints.get(z, WC.ZONES[z][1])), self, "Paint color")
+        if c.isValid():
+            self.wc_paints[z] = c.name().upper()
+            self._fill_wc_colors()
+            self.render_canvas()
+
+    def _draw_wc_preview(self):
+        if self.wc_info and self.chk_wc_preview.isChecked() and not self.mission_mode and not self.calibration_mode:
+            self.ax_prev.imshow(WC.painted(self.wc_info, self.wc_paints, self.current_paper_color()),
+                                extent=self.wc_info['extent'], origin='upper', aspect='auto',
+                                interpolation='bilinear', zorder=1)
+            mid_lat = np.radians((self.current_view_extent[2] + self.current_view_extent[3]) / 2)
+            self.ax_prev.set_aspect(1 / np.cos(mid_lat))
+
+    def _refresh_regions_on_map(self):
+        """Outlines elevation that a template has just downloaded on the overview map."""
+        n = len(regions.list_regions('Earth'))
+        if n != getattr(self, '_wc_regions_seen', None):
+            self._wc_regions_seen = n
+            xl, yl = self.ax_map.get_xlim(), self.ax_map.get_ylim()
+            self.draw_regional_overlays(redraw=False)
+            self.ax_map.set_xlim(xl)
+            self.ax_map.set_ylim(yl)
+            self.canvas_map.draw_idle()
+
     def context_ui_update(self):
         """Shows only the options that apply to the current planet, layers and fill pattern."""
         planet = self.selected_planet()
@@ -1573,13 +1707,20 @@ class PlotterApp(QMainWindow):
         self.combo_border_pen.setVisible(is_earth)
         self.chk_ocean.setText("Plot ocean depths" if is_earth else "Plot all depths (below datum)")
 
-        self.lbl_source.setVisible(not is_hachure)
-        self.lbl_inks.setVisible(not is_hachure)
-        self.lbl_ink_set.setVisible(is_color)
-        self.lbl_mono_pen.setVisible(not is_color)
-        self.chk_auto_contrast.setVisible(not is_hachure)
+        # Watercolor template: its own controls replace the hatching ones
+        self.chk_wc.setVisible(is_earth)
+        self.lbl_wc_hint.setVisible(is_earth)
+        hatch = not (is_earth and self.chk_wc.isChecked())
+        self.widget_wc.setVisible(not hatch)
+        for w in (self.lbl_hatch, self.widget_hatch_opts, self.widget_tone):
+            w.setVisible(hatch)
+        self.lbl_source.setVisible(hatch and not is_hachure)
+        self.lbl_inks.setVisible(hatch and not is_hachure)
+        self.lbl_ink_set.setVisible(hatch and is_color)
+        self.lbl_mono_pen.setVisible(hatch and not is_color)
+        self.chk_auto_contrast.setVisible(hatch and not is_hachure)
         # Squiggles are always drawn one way (no zigzag joining), so the option doesn't apply to them.
-        self.chk_join.setVisible(not ("Stipp" in strategy or is_hachure or "Squiggle" in strategy))
+        self.chk_join.setVisible(hatch and not ("Stipp" in strategy or is_hachure or "Squiggle" in strategy))
         self._update_contrast_warning()
         # Solar System mode: mission controls instead of the map / terrain controls
         solar = planet in ('Solar System', 'Image', 'City')
@@ -1593,7 +1734,7 @@ class PlotterApp(QMainWindow):
         for w in (self.chk_circle, self.chk_sites, self.chk_site_labels, self.lbl_sites_hint, self.widget_scale,
                   self.sec_advanced):
             w.setVisible(not solar)
-        self.lbl_adv_fill.setVisible(not is_hachure)       # auto contrast (and join) only apply then
+        self.lbl_adv_fill.setVisible(hatch and not is_hachure)       # auto contrast (and join) only apply then
         if solar:
             self.lbl_region.setVisible(False)
             self.chk_borders.setVisible(False)
@@ -2485,7 +2626,8 @@ class PlotterApp(QMainWindow):
             'sites': sorted(self.selected_sites.get(self.active_planet, set())),
             'site_labels': self.chk_site_labels.isChecked(),
             'site_label_cap_mm': self.site_label_cap_mm(),
-            'contour_target_lines': self.contour_target_lines(),
+            'contour_target_lines': self.contour_target_lines() * (WC.CONTOUR_LINES_FACTOR if self.watercolor_on() else 1),
+            'watercolor': self.watercolor_options() if self.watercolor_on() else None,
             'blue_water': self.chk_blue_water.isChecked(),
             'interval_ft': self.interval_ft,
             'auto_index': self.chk_auto_index.isChecked(),
@@ -2573,10 +2715,10 @@ class PlotterApp(QMainWindow):
             dem_path = lakes.dem_path(lake)
 
         if not (params['layer_contours'] or params['layer_fill']):
-            self.lbl_status.setText("Turn on the Contours and/or Fill layer first.")
+            self.lbl_status.setText("Turn on the Contours and/or Color layer first.")
             return
-        needs_dem = params['layer_contours'] or (params['layer_fill'] and (
-            "Hachure" in params['hatch_strategy'] or "Hillshade" in params['fill_source']))
+        needs_dem = not params['watercolor'] and (params['layer_contours'] or (params['layer_fill'] and (
+            "Hachure" in params['hatch_strategy'] or "Hillshade" in params['fill_source'])))
         if needs_dem and not os.path.exists(dem_path) and not params.get('regional_dem'):
             self.explain_missing_dem(self.active_planet, force=True)
             self.lbl_status.setText("Elevation data missing - see the message for where to get it.")
@@ -2626,6 +2768,7 @@ class PlotterApp(QMainWindow):
             self.last_relief_ft = result['max_e'] - result['min_e']
         self.current_data_extent = result['extent']
         self.map_segments = result['segments']
+        self.wc_info = result.get('watercolor')
         self.dem_segments = self.map_segments + self.decor_segments
         fresh = result['fresh']
 
@@ -2660,8 +2803,13 @@ class PlotterApp(QMainWindow):
         n = len(self.dem_segments)
         used = [f"{k} '{r['name']}'" for k, r in (('elevation', (getattr(sender, 'params', None) or {}).get('regional_dem')),
                                                   ('colour', (getattr(sender, 'params', None) or {}).get('regional_color')))
-                if r]
+                if r and not self.wc_info]
         reg_note = (" Using regional " + " + ".join(used) + ".") if used else ""
+        if self.wc_info:
+            reg_note += f" {self.wc_info['n_areas']} areas to paint in {len(self.wc_info['zones'])} colors."
+            self._fill_wc_colors()
+            self._refresh_regions_on_map()
+        reg_note += "".join(" " + n for n in result.get('notes', []))
         self._finish_render((f"Render complete ({n:,} strokes)." + reg_note) if n else
                             "Render complete - nothing to plot for these settings.")
 
@@ -2738,7 +2886,7 @@ class PlotterApp(QMainWindow):
             it = QListWidgetItem(swatch_icon([pen['color']]), f"{pen['name']}   \u00b7 {lw:g} mm")
             it.setData(Qt.ItemDataRole.UserRole, pid)
             it.setFlags(it.flags() | Qt.ItemFlag.ItemIsUserCheckable)
-            on = select_all or prev_checked is None or pid in prev_checked or pid not in known
+            on = (pid in prev_checked if prev_checked is not None and pid in known else not pen.get('fill_off'))
             it.setCheckState(Qt.CheckState.Checked if on else Qt.CheckState.Unchecked)
             self.list_inks.addItem(it)
         self.list_inks.blockSignals(False)
@@ -2756,6 +2904,7 @@ class PlotterApp(QMainWindow):
         if hasattr(self, 'combo_ski_run_pen'):
             self._fill_pen_combo(self.combo_ski_run_pen, 'base')
             self._fill_pen_combo(self.combo_ski_lift_pen, 'red_038')
+        self._fill_pen_combo(self.combo_wc_pen, 'pencil')
         self._update_ink_count()
         self._update_contrast_warning()
 
@@ -3074,6 +3223,7 @@ class PlotterApp(QMainWindow):
 
         mid_lat = np.radians((self.current_view_extent[2] + self.current_view_extent[3]) / 2)
         self.ax_prev.set_aspect(1 / np.cos(mid_lat))
+        self._draw_wc_preview()
 
         self._visible_idx = [i for i, item in enumerate(self.dem_segments)
                              if self.is_visible(item) and item.get('layer') not in self.TOP_LAYERS]
@@ -3569,6 +3719,7 @@ class PlotterApp(QMainWindow):
         self.map_segments = []
         self.decor_segments = []
         self.decor_masks = []
+        self.wc_info = None
         self.calibration_mode = False
         self.undo_stack.clear();
         self.redo_stack.clear()
@@ -4317,6 +4468,15 @@ class PlotterApp(QMainWindow):
             float(np.clip(min(self.pw, self.ph) / 100.0, 1.0, 2.0)) ** 0.5
         return max(min_cap_for_pen(self._pen_line_mm('red_038')), LABEL_CAP_MM * k)
 
+    def _deco_area(self):
+        """Part of the sheet the map furniture belongs to: (extent, width mm, height mm). In a watercolor
+        template that is the map frame, so the title and scale stay off the sample boxes."""
+        if not self.wc_info or self.mission_mode:
+            return self.current_view_extent, self.pw, self.ph
+        x0, y0, x1, y1 = self.wc_info['frame']
+        c = self._paper_frame().to_data(np.array([[x0, y0], [x1, y1]]))
+        return [c[0, 0], c[1, 0], c[0, 1], c[1, 1]], x1 - x0, y1 - y0
+
     def _subtitle(self):
         e = self.current_view_extent
         if not e:
@@ -4338,7 +4498,7 @@ class PlotterApp(QMainWindow):
         if self.has_drawn and self.current_view_extent and not self.calibration_mode:
             try:
                 self.decor_segments, self.decor_masks = build_decorations(
-                    self.deco_options(), self.current_view_extent, self.pw, self.ph, self.chk_circle.isChecked(),
+                    self.deco_options(), *self._deco_area(), self.chk_circle.isChecked(),
                     self.active_planet, subtitle=self._subtitle())
             except Exception as e:
                 print(f"Decorations failed: {e}")
@@ -4393,6 +4553,10 @@ class PlotterApp(QMainWindow):
             'cut_sheet_w': (self.spin_sheet_w, 'value'), 'cut_sheet_h': (self.spin_sheet_h, 'value'),
             'cut_min': (self.spin_cut_min, 'value'), 'cut_pen': (self.combo_cut_pen, 'data'),
             'cut_colours': (self.chk_cut_colours, 'check'), 'cut_colour_every': (self.spin_cut_colour_every, 'value'),
+            'wc_on': (self.chk_wc, 'check'), 'wc_pen': (self.combo_wc_pen, 'data'),
+            'wc_colors': (self.slider_wc_colors, 'value'), 'wc_min': (self.slider_wc_min, 'value'),
+            'wc_numbers': (self.chk_wc_numbers, 'check'), 'wc_boxes': (self.chk_wc_boxes, 'check'),
+            'wc_preview': (self.chk_wc_preview, 'check'),
             'ski_run_pen': (self.combo_ski_run_pen, 'data'), 'ski_lift_pen': (self.combo_ski_lift_pen, 'data'),
         }
 
@@ -4519,6 +4683,7 @@ class PlotterApp(QMainWindow):
                          'style': self.combo_system_style.currentIndex(),
                          'moons': self.chk_sys_moons.isChecked(), 'stars': self.chk_sys_stars.isChecked(),
                          'rays': self.chk_sys_rays.isChecked(), 'frame': self.chk_sys_frame.isChecked()},
+            'wc_paints': {str(k): v for k, v in self.wc_paints.items()},
             'image': self._image_state(),
             'city': self._city_state(),
             'preview_view': [list(self.ax_prev.get_xlim()), list(self.ax_prev.get_ylim())] if self.has_drawn else None,
@@ -4565,7 +4730,9 @@ class PlotterApp(QMainWindow):
             self.combo_paper.setCurrentText(st.get('paper_name', self.paper_name))
             self.paper_name = self.combo_paper.currentText()
             self.update_paper_dims()
-            self._set_widget_state(st)
+            self._set_widget_state(dict({'wc_on': False}, **st))         # older projects have no template
+            self.wc_paints = {int(k): v for k, v in (st.get('wc_paints') or {}).items()}
+            self._fill_wc_colors()
             self.combo_region.setCurrentText(st.get('region', "None (Plot Full Selection)"))
             i = self.combo_scale.findText(st.get('map_scale') or '')
             self.combo_scale.setCurrentIndex(max(0, i))
@@ -6079,7 +6246,7 @@ class PlotterApp(QMainWindow):
     # Strokes that vpype only re-orders (no simplify / merge / 2 mm length filter). City roads are joined into
     # long strokes beforehand, and the filter would drop short street pieces between junctions.
     FINE_LAYERS = ('decor', 'sites', 'calibration', 'labels', 'markers', 'trajectory', 'belt', 'ski_lifts') \
-        + CR.CITY_LAYERS
+        + CR.CITY_LAYERS + (WC.LABEL_LAYER,)
 
     def _lines_for_pen(self, p_id, text_boxes, split=False):
         """All plot lines (in data coords) for one pen, with text blanking applied.
@@ -6095,7 +6262,9 @@ class PlotterApp(QMainWindow):
                 elif split and item.get('type') == 'squiggle':
                     one_way.extend(self._mask_line(item['seg'], text_boxes))
                 else:
-                    lines.extend(self._mask_line(item['seg'], text_boxes))
+                    # watercolor outlines leave room for lettering, but need every short piece (see FINE_LAYERS)
+                    (fine if item.get('layer') == WC.OUTLINE_LAYER else lines).extend(
+                        self._mask_line(item['seg'], text_boxes))
         for item in (getattr(self, 'custom_items', []) if self.annotations_visible() else []):
             if item.get('pen_id') != p_id: continue
             if item['type'] == 'line':

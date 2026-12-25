@@ -684,6 +684,125 @@ def test_city_water_area_from_cropped_outline():
     assert w is not None and abs(w.area - 2000.0) < 1.0
 
 
+
+# ---------------- watercolor templates ----------------
+def _watercolor_case(pw=190.0, ph=215.0, feats=True, **opts):
+    """A made-up mountain: forest below, rock above, a lake, a river and a cliff that land cover calls water."""
+    import watercolor as WC
+    ext = [-119.57, -119.50, 37.70, 37.76]
+    n = 300
+    x, y = np.meshgrid(np.linspace(-1, 1, n), np.linspace(1, -1, n))
+    dem = 1200.0 + 1500.0 * np.exp(-((x - 0.1) ** 2 + (y - 0.1) ** 2) / 0.12) + 60.0 * np.sin(9 * x) * np.cos(7 * y)
+    cover = np.where(np.hypot(x - 0.1, y - 0.1) < 0.35, 60, 10).astype(np.uint8)
+    cover[np.hypot(x + 0.6, y - 0.6) < 0.05] = 60                              # a small clearing, about 60 mm²
+    cover[(np.hypot(x - 0.28, y - 0.1) < 0.06)] = 80                          # steep, so not water
+    f = {'water': [{'name': 'Test Lake', 'rings': [[(-119.56, 37.71), (-119.55, 37.71), (-119.55, 37.717),
+                                                    (-119.56, 37.717), (-119.56, 37.71)]], 'holes': []}],
+         'glacier': [], 'rivers': [{'name': 'Test River', 'kind': 'river', 'line': [(-119.57, 37.725), (-119.50, 37.715)]}],
+         'peaks': [{'name': 'Test Dome', 'lon': -119.5315, 'lat': 37.733, 'ele_m': None, 'known': True}]}
+    contours = generate_contours(dem, ext, ext, _params(
+        active_planet='Earth', interval_ft=200, index_interval=5, dem_multiplier=3.28084, dem_extent=ext,
+        show_borders=False, paper_w_mm=pw, paper_h_mm=ph))
+    o = dict(pen='pencil', line_mm=0.5, colors=8, min_mm2=7.0, numbers=True, boxes=True, interval_ft=200, index_every=5)
+    o.update(opts)
+    segs, info = WC.build(contours, dem, ext, cover, ext, f if feats else None, ext, pw, ph, o)
+    return WC, segs, info, ext
+
+
+def _to_mm(seg, ext, pw, ph):
+    return np.column_stack([(seg[:, 0] - ext[0]) / (ext[1] - ext[0]) * pw, (seg[:, 1] - ext[2]) / (ext[3] - ext[2]) * ph])
+
+
+def test_watercolor_template_layout():
+    for pw, ph in ((190.0, 215.0), (148.0, 100.0)):
+        WC, segs, info, ext = _watercolor_case(pw, ph)
+        x0, y0, x1, y1 = info['frame']
+        assert {s['layer'] for s in segs} == {'contours', WC.OUTLINE_LAYER, WC.LABEL_LAYER}
+        for s in segs:
+            p = _to_mm(np.asarray(s['seg']), ext, pw, ph)
+            assert p.min() >= 0 and p[:, 0].max() <= pw and p[:, 1].max() <= ph          # on the sheet
+            if s['layer'] != WC.LABEL_LAYER:                                             # the map stays in its frame
+                assert p[:, 0].min() > x0 - 0.2 and p[:, 0].max() < x1 + 0.2
+                assert p[:, 1].min() > y0 - 0.2 and p[:, 1].max() < y1 + 0.2
+        # one sample box per color on the map, below it, not overlapping
+        assert [z for z, _ in info['samples']] == [z for z, _, _ in info['zones']]
+        assert set(np.unique(info['lab'])) <= {z for z, _ in info['samples']}
+        boxes = [b for _, b in info['samples']]
+        assert all(b[3] < y0 and b[1] > 0 and b[2] < pw for b in boxes)
+        assert all(a[2] <= b[0] or b[2] <= a[0] or a[3] <= b[1] or b[3] <= a[1]
+                   for i, a in enumerate(boxes) for b in boxes[i + 1:])
+
+
+def test_watercolor_colors_and_detail():
+    WC, _, info, _ = _watercolor_case()
+    names = {n for _, _, n in info['zones']}
+    assert 'Water' in names and len(names) <= 8
+    h, w = info['lab'].shape
+    assert info['lab'][int(h * 0.45), int(w * 0.64)] != WC.WATER              # a cliff, whatever land cover says
+    assert _watercolor_case(min_mm2=150.0)[2]['n_areas'] < info['n_areas']     # less detail
+    assert len(_watercolor_case(colors=6)[2]['zones']) <= 6
+    WC, segs, info, _ = _watercolor_case(feats=False, boxes=False, numbers=False)     # OpenStreetMap not answering
+    assert not info['samples'] and not any(s['layer'] == WC.LABEL_LAYER for s in segs)
+
+
+def test_watercolor_painted_preview():
+    WC, _, info, _ = _watercolor_case()
+    im = WC.painted(info, {WC.WATER: '#0000FF'}, px_per_mm=3.0)
+    assert im.dtype == np.uint8 and im.shape == (645, 570, 3)
+    assert (im[2, 2] == 255).all()                                            # the margin stays paper
+    x0, y0, x1, y1 = dict(info['samples'])[WC.WATER]
+    r, g, b = im[int((215 - (y0 + y1) / 2) * 3), int((x0 + x1) / 2 * 3)]
+    assert b > 200 and r < 50 and g < 50
+
+
+def test_watercolor_area_limit_and_osm_parsing():
+    import watercolor as WC
+    WC.check_area([-119.57, -119.50, 37.70, 37.76])
+    try:
+        WC.check_area([-121.0, -119.0, 37.0, 38.5])
+        assert False, "a 100-mile selection must be refused"
+    except ValueError as e:
+        assert 'miles' in str(e)
+    ring = [(0, 0), (1, 0), (1, 1), (0, 1), (0, 0)]
+    geo = [{'lon': a, 'lat': b} for a, b in ring]
+    f = WC.parse_features([
+        {'type': 'relation', 'id': 1, 'tags': {'natural': 'water', 'name': 'L'},
+         'members': [{'type': 'way', 'role': 'outer', 'geometry': geo[:3]},
+                     {'type': 'way', 'role': 'outer', 'geometry': geo[2:]}]},
+        {'type': 'way', 'id': 2, 'tags': {'waterway': 'stream', 'intermittent': 'yes'}, 'geometry': geo[:2]},
+        {'type': 'way', 'id': 3, 'tags': {'waterway': 'river', 'name': 'R'}, 'geometry': geo[:2]},
+        {'type': 'node', 'id': 4, 'lon': 0.5, 'lat': 0.5, 'tags': {'natural': 'peak', 'name': 'P', 'ele': '8839 ft'}}])
+    assert len(f['water']) == 1 and len(f['water'][0]['rings']) == 1          # joined from two pieces
+    assert [r['name'] for r in f['rivers']] == ['R']
+    assert abs(f['peaks'][0]['ele_m'] - 2694.1) < 0.5
+
+
+def test_watercolor_osm_failure_is_remembered():
+    import watercolor as WC
+    calls, ask, folder = [], WC._ask_overpass, WC.CACHE_DIR
+
+    def busy(*_):
+        calls.append(1)
+        raise IOError("busy")
+    with tempfile.TemporaryDirectory() as d:
+        try:
+            WC._ask_overpass, WC.CACHE_DIR = busy, d
+            for retry in (True, False, True):                                 # draw, move a slider, draw again
+                try:
+                    WC.features([1.0, 1.05, 2.0, 2.05], retry=retry)
+                    assert False
+                except IOError:
+                    pass
+        finally:
+            WC._ask_overpass, WC.CACHE_DIR = ask, folder
+    assert len(calls) == 2
+
+
+def test_usgs_tile_names():
+    assert regions.tile_url_3dep("b", 37, -120) == "b/n38w120/USGS_13_n38w120.tif"
+    assert regions.in_usa([-119.6, -119.5, 37.7, 37.8]) and not regions.in_usa([7.2, 7.4, 43.6, 43.8])
+
+
 if __name__ == '__main__':
     failed = 0
     tests = [(n, f) for n, f in sorted(globals().items()) if n.startswith('test_') and callable(f)]

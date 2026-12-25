@@ -59,6 +59,7 @@ preview colour.
 | Contours, index lines, Tanaka shading, auto interval | `contour_engine.py` `generate_contours`, `auto_contour_interval` | `main.py` "MAP & DATA CALCULATION" (`update_interval`, `use_auto_interval`) |
 | Country / state borders | `contour_engine.py` (`world_borders`, `state_borders`, `ensure_natural_earth`) | `natural_earth/` (downloaded) |
 | Fill / hatching (crosshatch, scanlines, squiggles, stipple, hachures) | `hatch_engine.py` `generate_hatches` | `main.py` "FILL INKS" |
+| Watercolor template (outlines to paint, sample boxes) | `watercolor.py` `build`, `painted` | `main.py` "WATERCOLOR TEMPLATE", `workers.py` `_watercolor_layer`, `watercolor/` cache |
 | Colour separation (several inks mixing on paper) | `hatch_engine.py` `_separate`, `predict_colors`, `composite_ink_layers` | `main.py` "SUBTRACTIVE INK PREVIEW" |
 | Globe full-disc fill (no white gaps) | `hatch_engine.py` `_DiscFloorRaster`, `_extend_runs`, `_earth_land_ocean_separate` | |
 | Points of interest (landing sites, landmarks) | `sites.py` | `main.py` "POINTS OF INTEREST" |
@@ -108,7 +109,7 @@ preview colour.
 | `calibration.py` | Pen calibration sheet strokes |
 | `calibrate_z.py`, `calib_dialog.py` | Tools › Calibrate pen & knife heights: test-ladder G-code and the dialog that saves the results |
 | `data_dialog.py` | Tools › Data sources (regional rasters) |
-| `regions.py` | Regional raster registry, remote fetch (windowed GeoTIFF, Copernicus GLO-30 tiles, XYZ imagery), GeoTIFF import |
+| `regions.py` | Regional raster registry, remote fetch (windowed GeoTIFF, Copernicus GLO-30 and USGS 3DEP tiles, XYZ imagery), GeoTIFF import |
 | `dem_prep.py` | One-time overview (`.ovr`) building for the big global rasters |
 | `net.py` | `fetch_bytes`: urllib → truststore → curl.exe → PowerShell fallbacks |
 | `sites.py` | Points of interest per body, and their marker / label strokes |
@@ -121,6 +122,7 @@ preview colour.
 | `image_trace.py` | Image → line art (colour reduction, outlines, hatch fill, edges, cut line) |
 | `svg_import.py` | Multi-layer SVG import for Image mode |
 | `city_roads.py` | City road maps: Nominatim boundary lookup, tiled Overpass download, `cities/*.npz` cache, local-metre projection, road classes, clipping (boundary or rectangle), joining pieces into long strokes, crowding measure, title. No Qt. |
+| `watercolor.py` | Watercolor templates: elevation, land cover and OpenStreetMap download and cache (`watercolor/`), color areas, shared outlines, names, numbers, sample boxes, painted preview image. No Qt. |
 | `project_io.py` | Project files, presets, colourways, favourites (JSON) |
 | `ui_widgets.py` | `CollapsibleSection`, `LayerPanel`, `SwatchCombo`, `WheelGuard`, `swatch_icon` |
 | `theme.py` | Qt style sheet and matplotlib axes styling |
@@ -133,7 +135,7 @@ preview colour.
 
 | Heading | What's there |
 |---|---|
-| `UI CONSTRUCTION` (`init_ui`) | Every sidebar section, the source map, the preview, the layers panel and the bottom bar. Sections: Source, Paper, Contours, Fill / Hatching, Layered cut-out, Advanced, Map furniture. Solar System, Image and City are built by `_build_missions_section`, `_build_image_section` and `_build_city_section`. |
+| `UI CONSTRUCTION` (`init_ui`) | Every sidebar section, the source map, the preview, the layers panel and the bottom bar. Sections: Source, Paper, Contours, Color (hatched fill or watercolor template), Layered cut-out, Advanced, Map furniture. Solar System, Image and City are built by `_build_missions_section`, `_build_image_section` and `_build_city_section`. |
 | `FAVOURITES`, `MAP SCALE PRESETS`, `COLOURWAYS`, `HIDEABLE PANELS` | Small UI features |
 | `LAYERED CUT-OUT` | The cut-out mode: preview, sheet export |
 | `PEN PALETTE & STATES` | Pen buttons, undo / redo |
@@ -162,5 +164,6 @@ preview colour.
 | `natural_earth/` | Borders (downloaded in the app) | no |
 | `ski_resorts/`, `missions/`, `lakes/*.json` | Downloaded OSM / JPL data (re-downloaded if missing) | yes |
 | `cities/` | Downloaded city roads (`<name>.npz`) | no |
+| `watercolor/` | Downloaded land cover and map features for watercolor templates | no |
 | `plotter_pens.json`, `machine_settings.json`, `favorites.json`, `recent_projects.json` | Per-machine settings | no |
 | `presets.json`, `projects/` | Style presets; saved projects | presets: yes; projects: no |

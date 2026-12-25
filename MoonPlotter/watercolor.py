@@ -1,0 +1,759 @@
+"""Watercolor templates: pencil outlines of flat color areas, for painting a relief map by hand.
+
+The map is split into up to eight paints: forest and rock, each in full light, shade and deep shade, plus water
+and glaciers. The light comes from the north-west, as on printed relief maps. Everything is worked out in paper
+millimetres on a fine grid; each border between two areas is drawn once. The brown contour lines come from
+contour_engine and are only trimmed here (to the frame, around the lettering, and on cliffs where they would
+merge into a blot).
+
+Data for the selected area (downloaded on first use, then offline):
+  elevation    USGS 3DEP 10 m in the USA, otherwise Copernicus 30 m, through regions.py
+  land cover   ESA WorldCover 2021, 10 m (forest or bare rock)       -> CACHE_DIR/<place>.npz
+  features     OpenStreetMap: lakes, rivers, glaciers, named peaks   -> CACHE_DIR/<place>.json
+
+No Qt in this file.
+"""
+import json
+import os
+import time
+import urllib.parse
+
+import numpy as np
+from scipy import ndimage as nd
+
+from decorations import PaperFrame, vector_text, min_cap_for_pen
+
+CACHE_DIR = "watercolor"
+WORLDCOVER_URL = ("https://esa-worldcover.s3.eu-central-1.amazonaws.com/v200/2021/map/"
+                  "ESA_WorldCover_10m_2021_v200_{tile}_Map.tif")
+MAX_WIDTH_KM = 40.0           # widest area offered: the data and the shapes are made for close-ups
+FETCH_PAD = 0.15              # extra border downloaded around the selection, so small moves need no new download
+FINE_DEM_DEG = 1.5e-4         # elevation at least this fine (~15 m) is never replaced
+
+WATER, FOREST, FOREST_SHADE, FOREST_DEEP, ROCK, ROCK_SHADE, ROCK_DEEP, GLACIER = range(1, 9)
+ZONES = {                     # zone -> (name, paint color shown in the preview)
+    WATER: ("Water", '#8FBFE3'),
+    FOREST: ("Forest", '#CFDFAB'),
+    FOREST_SHADE: ("Forest shade", '#B3C592'),
+    FOREST_DEEP: ("Forest deep shade", '#93A47D'),
+    ROCK: ("Rock", '#F7F2E8'),
+    ROCK_SHADE: ("Rock shade", '#DACDBF'),
+    ROCK_DEEP: ("Rock deep shade", '#AD9C92'),
+    GLACIER: ("Glacier", '#DCEBF4'),
+}
+OUTLINE_LAYER, LABEL_LAYER = 'wc_outlines', 'wc_labels'
+LAYERS = (OUTLINE_LAYER, LABEL_LAYER)
+LAYER_LABELS = {OUTLINE_LAYER: 'Watercolor outlines', LABEL_LAYER: 'Watercolor labels & boxes'}
+
+SHADE_BELOW, DEEP_BELOW = 0.60, 0.30      # hillshade limits (flat ground is 0.71)
+MIN_WATER_MM2 = 1.2
+WATER_MAX_SLOPE_DEG = 8.0     # land cover can mistake a dark cliff for water; real lakes are flat
+CONTOUR_GAP_MM = 0.40         # ordinary contours stop where they would come closer than this (cliffs)
+CONTOUR_LINES_FACTOR = 1.75   # more contour lines than a plain map: they carry the shape of the ground
+GRID_PX_PER_MM, MAX_GRID_PX = 6.0, 2200
+
+
+class AreaTooBig(ValueError):
+    pass
+
+
+# ---------------------------------------------------------------------------------------------
+# Data: elevation, land cover, OpenStreetMap
+# ---------------------------------------------------------------------------------------------
+def width_km(extent):
+    x0, x1, y0, y1 = extent
+    return (x1 - x0) * 111.32 * np.cos(np.radians((y0 + y1) / 2.0))
+
+
+def check_area(extent):
+    x0, x1, y0, y1 = extent
+    w = max(width_km(extent), (y1 - y0) * 111.13)
+    if w > MAX_WIDTH_KM:
+        raise AreaTooBig(f"Watercolor templates are for close-ups. This selection is {w / 1.609344:,.0f} miles across; "
+                         f"choose one under {MAX_WIDTH_KM / 1.609344:.0f} miles (3 to 5 works best).")
+    if x0 < -180 or x1 > 180 or y0 < -60 or y1 > 82:
+        raise ValueError("There is no land cover data for this area.")
+
+
+def padded(extent, pad=FETCH_PAD):
+    x0, x1, y0, y1 = extent
+    dx, dy = (x1 - x0) * pad, (y1 - y0) * pad
+    return [max(-180.0, x0 - dx), min(180.0, x1 + dx), max(-60.0, y0 - dy), min(82.0, y1 + dy)]
+
+
+def _covers(outer, inner, tol=1e-7):
+    return (outer[0] <= inner[0] + tol and outer[1] >= inner[1] - tol
+            and outer[2] <= inner[2] + tol and outer[3] >= inner[3] - tol)
+
+
+def place_name(extent):
+    lat, lon = (extent[2] + extent[3]) / 2.0, (extent[0] + extent[1]) / 2.0
+    return (f"{abs(lat):.3f}{'N' if lat >= 0 else 'S'}_{abs(lon):.3f}{'E' if lon >= 0 else 'W'}"
+            f"_{width_km(extent):.1f}km").replace('.', 'p')
+
+
+def _cached(extent, ext):
+    """Smallest cached file with this extension that covers the area: (path, bounds) or None."""
+    best = None
+    if os.path.isdir(CACHE_DIR):
+        for fn in os.listdir(CACHE_DIR):
+            if not fn.endswith(ext):
+                continue
+            path = os.path.join(CACHE_DIR, fn)
+            try:
+                if ext == '.npz':
+                    with np.load(path) as z:
+                        b = z['extent'].tolist()
+                else:
+                    with open(path, encoding='utf-8') as f:
+                        b = json.load(f)['extent']
+            except Exception:
+                continue
+            area = (b[1] - b[0]) * (b[3] - b[2])
+            if _covers(b, extent) and (best is None or area < best[2]):
+                best = (path, b, area)
+    return best[:2] if best else None
+
+
+def ensure_elevation(extent, progress=lambda m: None):
+    """Makes sure a regional elevation file about as sharp as the plot covers the area.
+    Returns (region or None, note)."""
+    import regions
+    have = regions.best_region('Earth', 'dem', extent, min_coverage=0.999)
+    if have and have.get('res_deg', 1.0) <= FINE_DEM_DEG:
+        return have, ""
+    ext, name = padded(extent), "watercolor_" + place_name(extent)
+    errors = []
+    kinds = (['3dep13'] if regions.in_usa(extent) else []) + ([] if have else ['copernicus30'])
+    for kind in kinds:
+        src = next(s for s in regions.REMOTE_SOURCES['Earth'] if s.get('tiles') == kind)
+        try:
+            progress(f"Downloading elevation ({'10 m, USGS' if kind == '3dep13' else '30 m, Copernicus'})...")
+            regions.fetch_region(src, 'Earth', ext, f"{name}_{kind}", progress=progress)
+            have = regions.best_region('Earth', 'dem', extent, min_coverage=0.999)
+            if have:
+                return have, ""
+        except Exception as e:
+            errors.append(str(e).splitlines()[0][:120])
+    return have, (f"Sharper elevation was not downloaded ({errors[-1]})." if errors else "")
+
+
+def worldcover_tiles(extent):
+    """3 x 3 degree tiles, named by their south-west corner."""
+    x0, x1, y0, y1 = extent
+    for la in range(int(np.floor(y0 / 3) * 3), int(np.ceil(y1)), 3):
+        for lo in range(int(np.floor(x0 / 3) * 3), int(np.ceil(x1)), 3):
+            yield f"{'N' if la >= 0 else 'S'}{abs(la):02d}{'E' if lo >= 0 else 'W'}{abs(lo):03d}", la, lo
+
+
+def land_cover(extent, progress=lambda m: None):
+    """(class array, [lon0, lon1, lat0, lat1]) from ESA WorldCover; cached."""
+    hit = _cached(extent, '.npz')
+    if hit:
+        with np.load(hit[0]) as z:
+            return z['cover'], z['extent'].tolist()
+    import rasterio
+    from rasterio.windows import Window
+    ext = padded(extent)
+    res = 1.0 / 12000.0
+    w, h = int(round((ext[1] - ext[0]) / res)), int(round((ext[3] - ext[2]) / res))
+    ext = [ext[0], ext[0] + w * res, ext[3] - h * res, ext[3]]
+    out = np.zeros((h, w), np.uint8)
+    found, last = 0, None
+    with rasterio.Env(GDAL_DISABLE_READDIR_ON_OPEN='EMPTY_DIR', GDAL_HTTP_MAX_RETRY='3',
+                      CPL_VSIL_CURL_ALLOWED_EXTENSIONS='.tif'):
+        for tile, la, lo in worldcover_tiles(ext):
+            progress(f"Downloading land cover ({tile})...")
+            try:
+                with rasterio.open("/vsicurl/" + WORLDCOVER_URL.format(tile=tile)) as src:
+                    # rows / columns of the tile's corner in the output grid
+                    r, c = int(round((ext[3] - src.bounds.top) / res)), int(round((src.bounds.left - ext[0]) / res))
+                    r0, c0 = max(0, r), max(0, c)
+                    r1, c1 = min(h, r + src.height), min(w, c + src.width)
+                    if r1 > r0 and c1 > c0:
+                        out[r0:r1, c0:c1] = src.read(1, window=Window(c0 - c, r0 - r, c1 - c0, r1 - r0))
+                        found += 1
+            except Exception as e:                       # tiles that are all ocean do not exist
+                last = e
+    if not found:
+        raise IOError(f"The land cover map could not be downloaded ({last}). Check the internet connection.")
+    os.makedirs(CACHE_DIR, exist_ok=True)
+    path = os.path.join(CACHE_DIR, place_name(extent) + '.npz')
+    with open(path + '.part', 'wb') as f:
+        np.savez_compressed(f, cover=out, extent=np.array(ext))
+    os.replace(path + '.part', path)
+    return out, ext
+
+
+def overpass_query(extent):
+    b = f"({extent[2]:.5f},{extent[0]:.5f},{extent[3]:.5f},{extent[1]:.5f})"
+    return ('[out:json][timeout:90];('
+            f'way["natural"="water"]{b};relation["natural"="water"]{b};'
+            f'way["waterway"="riverbank"]{b};relation["waterway"="riverbank"]{b};'
+            f'way["waterway"~"^(river|stream|canal)$"]{b};'
+            f'way["natural"="glacier"]{b};relation["natural"="glacier"]{b};'
+            f'node["natural"~"^(peak|volcano)$"]["name"]{b};'
+            ');out geom;')
+
+
+def _metres(text):
+    try:
+        t = str(text).lower().replace(',', '.').strip()
+        if t.endswith(('ft', "'")):
+            return float(t.rstrip("ft' ")) * 0.3048
+        return float(t.rstrip('m '))
+    except ValueError:
+        return None
+
+
+def parse_features(elements):
+    """Overpass elements -> {'water', 'glacier': [{'name', 'rings', 'holes'}], 'rivers': [{'name', 'kind', 'line'}],
+    'peaks': [{'name', 'lon', 'lat', 'ele_m', 'known'}]}, all in lon/lat."""
+    from shapely.geometry import LineString
+    from shapely.ops import polygonize, unary_union
+    out = {'water': [], 'glacier': [], 'rivers': [], 'peaks': []}
+    seen = set()
+
+    def coords(g):
+        return [(p['lon'], p['lat']) for p in g or [] if p]
+
+    def rings(lines):
+        lines = [LineString(c) for c in lines if len(c) >= 2]
+        return [list(p.exterior.coords) for p in polygonize(unary_union(lines))] if lines else []
+
+    for el in elements:
+        key = (el.get('type'), el.get('id'))
+        if key in seen and el.get('id') is not None:
+            continue
+        seen.add(key)
+        tags = el.get('tags') or {}
+        name = tags.get('name:en') or tags.get('name') or ''
+        if el.get('type') == 'node':
+            out['peaks'].append({'name': name, 'lon': el['lon'], 'lat': el['lat'], 'ele_m': _metres(tags.get('ele', '')),
+                                 'known': bool(tags.get('wikidata') or tags.get('wikipedia'))})
+        elif tags.get('waterway') in ('river', 'stream', 'canal'):
+            c = coords(el.get('geometry'))
+            if len(c) >= 2 and tags.get('intermittent') != 'yes' and tags.get('tunnel') in (None, 'no'):
+                out['rivers'].append({'name': name, 'kind': tags['waterway'], 'line': c})
+        else:
+            kind = 'glacier' if tags.get('natural') == 'glacier' else 'water'
+            if tags.get('intermittent') == 'yes':
+                continue
+            if el['type'] == 'way':
+                c = coords(el.get('geometry'))
+                outer, inner = ([c] if len(c) >= 4 and c[0] == c[-1] else []), []
+            else:
+                mem = [m for m in el.get('members') or [] if m.get('type') == 'way']
+                outer = rings([coords(m.get('geometry')) for m in mem if m.get('role') != 'inner'])
+                inner = rings([coords(m.get('geometry')) for m in mem if m.get('role') == 'inner'])
+            if outer:
+                out[kind].append({'name': name, 'rings': outer, 'holes': inner})
+    return out
+
+
+def _ask_overpass(query, progress):
+    """One small OpenStreetMap query. The map can do without the answer, so this gives up much sooner than the
+    city maps do (city_roads._overpass)."""
+    from city_roads import EXTRA_OVERPASS_URLS
+    from net import fetch_bytes
+    from ski import OVERPASS_URLS
+    body = urllib.parse.urlencode({'data': query}).encode('ascii')
+    main, others = OVERPASS_URLS[0], OVERPASS_URLS[1:] + EXTRA_OVERPASS_URLS
+    errors = []
+    for base, pause in [(main, 0), (main, 5)] + [(u, 0) for u in others] + [(main, 15)]:
+        host = base.split('/')[2]
+        if pause:
+            progress(f"OpenStreetMap is busy - trying again in {pause} s...")
+            time.sleep(pause)
+        try:
+            return json.loads(fetch_bytes(base, timeout=60 if base == main else 25, data=body)
+                              .decode('utf-8')).get('elements', [])
+        except Exception as ex:
+            errors.append(f"{host}: {str(ex)[:120]}")
+            progress(f"OpenStreetMap: {host} did not answer.")
+    raise IOError("No OpenStreetMap server answered: " + "; ".join(errors))
+
+
+_NO_ANSWER = []                       # areas OpenStreetMap did not answer for in this session
+
+
+def features(extent, progress=lambda m: None, retry=True):
+    """Lakes, rivers, glaciers and peaks from OpenStreetMap; cached. Raises IOError if no server answers.
+    retry=False: fails at once for an area that already failed, so that moving a slider doesn't wait again."""
+    hit = _cached(extent, '.json')
+    if hit:
+        with open(hit[0], encoding='utf-8') as f:
+            return json.load(f)['features']
+    if not retry and list(extent) in _NO_ANSWER:
+        raise IOError("OpenStreetMap did not answer earlier")
+    ext = padded(extent)
+    progress("Downloading lakes, rivers and peaks from OpenStreetMap...")
+    try:
+        feats = parse_features(_ask_overpass(overpass_query(ext), progress))
+    except IOError:
+        _NO_ANSWER.append(list(extent))
+        raise
+    os.makedirs(CACHE_DIR, exist_ok=True)
+    path = os.path.join(CACHE_DIR, place_name(extent) + '.json')
+    with open(path + '.part', 'w', encoding='utf-8') as f:
+        json.dump({'extent': ext, 'downloaded': time.strftime("%Y-%m-%d"),
+                   'licence': "(c) OpenStreetMap contributors, ODbL 1.0", 'features': feats}, f)
+    os.replace(path + '.part', path)
+    return feats
+
+
+# ---------------------------------------------------------------------------------------------
+# Page layout (paper mm, origin bottom left)
+# ---------------------------------------------------------------------------------------------
+def page_layout(pw, ph, n_boxes, boxes=True, line_mm=0.5):
+    """Map frame (x0, y0, x1, y1) and the sample boxes [(x, y, w, h)] in the band below it."""
+    k = float(np.clip(min(pw, ph) / 190.0, 0.62, 1.4))
+    m = max(3.0, 8.0 * k)
+    if not boxes or not n_boxes:
+        return (m, m, pw - m, ph - m), [], k
+    cell_h, box_w, box_h = 12.5 * k, 16.0 * k, 9.5 * k
+    cell_w = max(41.0 * k, box_w + 1.5 + name_width(line_mm, k) + 1.5)
+    cols = int(np.clip((pw - 2 * m) // cell_w, 1, n_boxes))
+    rows = int(np.ceil(n_boxes / cols))
+    top = m + rows * cell_h
+    step = (pw - 2 * m) / cols
+    cells = [(m + (i % cols) * step, top - (i // cols + 1) * cell_h, box_w, box_h) for i in range(n_boxes)]
+    return (m, top + 1.0, pw - m, ph - m), cells, k
+
+
+def caps(line_mm, k):
+    """Capital heights that this pencil can letter: (box name, box number, place, small)."""
+    lo = min_cap_for_pen(line_mm) * 0.8
+    return max(lo, 1.6 * k), max(lo, 2.5 * k), max(lo, 2.1 * k), max(lo, 1.6 * k)
+
+
+def name_width(line_mm, k):
+    cap = caps(line_mm, k)[0]
+    return max(vector_text(n, 0, 0, cap)[1][2] for n, _ in ZONES.values())
+
+
+# ---------------------------------------------------------------------------------------------
+# Color areas
+# ---------------------------------------------------------------------------------------------
+def merge_small(lab, min_px, fixed=()):
+    """Areas smaller than min_px join the neighbour they share the most edge with (smallest first)."""
+    for f in (0.2, 0.5, 1.0):
+        for _ in range(4):
+            changed = False
+            for k in np.unique(lab):
+                if k in fixed:
+                    continue
+                cc, n = nd.label(lab == k)
+                sizes, boxes = np.bincount(cc.ravel()), nd.find_objects(cc)
+                for q in np.nonzero(sizes[1:] < min_px * f)[0] + 1:
+                    s = tuple(slice(max(0, a.start - 1), a.stop + 1) for a in boxes[q - 1])
+                    me = cc[s] == q
+                    around = lab[s][nd.binary_dilation(me) & ~me]
+                    free = around[~np.isin(around, fixed)]
+                    around = free if len(free) else around
+                    if len(around):
+                        lab[s][me] = np.bincount(around).argmax()
+                        changed = True
+            if not changed:
+                break
+    return lab
+
+
+def shared_borders(lab, px_per_mm):
+    """Every border between two areas once, smoothed, in mm from the top-left corner (y down)."""
+    from shapely.geometry import LineString, MultiLineString
+    from shapely.ops import linemerge
+    edges = [((c + 1, r), (c + 1, r + 1)) for r, c in np.argwhere(lab[:, 1:] != lab[:, :-1]).tolist()]
+    edges += [((c, r + 1), (c + 1, r + 1)) for r, c in np.argwhere(lab[1:] != lab[:-1]).tolist()]
+    if not edges:
+        return []
+    merged = linemerge(MultiLineString(edges)) if len(edges) > 1 else LineString(edges[0])
+    out, sig = [], 2.2
+    for g in getattr(merged, 'geoms', [merged]):
+        p = np.asarray(g.coords, dtype=float)
+        if len(p) >= 3 and np.allclose(p[0], p[-1]):
+            p = nd.gaussian_filter1d(p[:-1], sig, axis=0, mode='wrap')
+            p = np.vstack([p, p[:1]])
+        elif len(p) >= 3:
+            # mirrored through its end points, which therefore stay put: borders still meet
+            n = min(len(p) - 1, 9)
+            q = np.vstack([2 * p[0] - p[n:0:-1], p, 2 * p[-1] - p[-2:-n - 2:-1]])
+            q = nd.gaussian_filter1d(q, sig, axis=0, mode='nearest')[n:n + len(p)]
+            q[0], q[-1] = p[0], p[-1]
+            p = q
+        out.append(np.asarray(LineString(p).simplify(0.12).coords) / px_per_mm)
+    return out
+
+
+def _sample(arr, bounds, lon, lat, order=1):
+    """bounds: [lon0, lon1, lat0, lat1] of the array's pixel edges, first row in the north."""
+    h, w = arr.shape
+    r = (bounds[3] - lat) / (bounds[3] - bounds[2]) * h - 0.5
+    c = (lon - bounds[0]) / (bounds[1] - bounds[0]) * w - 0.5
+    return nd.map_coordinates(arr, [r, c], order=order, mode='nearest')
+
+
+def hillshade(d, mpp):
+    """Light from the north-west, 45 degrees high. Gentle country is exaggerated so its hills still show."""
+    gy, gx = np.gradient(d, mpp)
+    slope = np.hypot(gx, gy)
+    p80 = float(np.percentile(slope, 80))
+    z = float(np.clip(np.tan(np.radians(25.0)) / p80, 1.0, 6.0)) if p80 > 1e-4 else 1.0
+    s = np.sqrt(0.5)
+    return (z * (-gx * -s + gy * s) * s + s) / np.sqrt(1.0 + (z * slope) ** 2), slope
+
+
+class _Grid:
+    """The map frame as a pixel grid, and conversions between pixels, sheet mm and lon/lat."""
+
+    def __init__(self, extent, pw, ph, frame):
+        self.extent, self.pw, self.ph, self.frame = extent, pw, ph, frame
+        x0, y0, x1, y1 = frame
+        self.ppm = min(GRID_PX_PER_MM, MAX_GRID_PX / max(x1 - x0, y1 - y0))
+        self.w, self.h = int(round((x1 - x0) * self.ppm)), int(round((y1 - y0) * self.ppm))
+        self.m_per_mm = width_km(extent) * 1000.0 / pw
+        self.mpp = self.m_per_mm / self.ppm
+        xs = x0 + (np.arange(self.w) + 0.5) / self.ppm
+        ys = y1 - (np.arange(self.h) + 0.5) / self.ppm
+        lon = extent[0] + xs / pw * (extent[1] - extent[0])
+        lat = extent[2] + ys / ph * (extent[3] - extent[2])
+        self.lon, self.lat = np.meshgrid(lon, lat)
+
+    def to_mm(self, lonlat):
+        p = np.asarray(lonlat, dtype=float)
+        e = self.extent
+        return np.column_stack([(p[:, 0] - e[0]) / (e[1] - e[0]) * self.pw, (p[:, 1] - e[2]) / (e[3] - e[2]) * self.ph])
+
+    def index(self, mm):
+        mm = np.atleast_2d(mm)
+        return (np.clip(((self.frame[3] - mm[:, 1]) * self.ppm).astype(int), 0, self.h - 1),
+                np.clip(((mm[:, 0] - self.frame[0]) * self.ppm).astype(int), 0, self.w - 1))
+
+    def burn(self, areas):
+        """Mask of the grid cells covered by polygons given as {'rings', 'holes'} in lon/lat."""
+        from PIL import Image, ImageDraw
+        out = np.zeros((self.h, self.w), bool)
+        for a in areas:
+            im = Image.new('1', (self.w, self.h))
+            d = ImageDraw.Draw(im)
+            for rs, fill in ((a['rings'], 1), (a.get('holes') or [], 0)):
+                for ring in rs:
+                    p = self.to_mm(ring)
+                    d.polygon([((x - self.frame[0]) * self.ppm, (self.frame[3] - y) * self.ppm) for x, y in p], fill=fill)
+            out |= np.asarray(im)
+        return out
+
+
+def color_areas(grid, dem_m, dem_extent, cover, cover_extent, feats, min_mm2=7.0, max_colors=8):
+    """Grid of zone numbers plus the shading and smoothed elevation used elsewhere."""
+    a, ppm = float(min_mm2), grid.ppm
+    dem = np.where(np.isfinite(dem_m), dem_m, np.nanmin(dem_m)).astype(np.float32)
+    D = _sample(dem, dem_extent, grid.lon, grid.lat)
+    d = nd.gaussian_filter(D, 0.32 * ppm)
+    hs, slope = hillshade(d, grid.mpp)
+    C = _sample(cover, cover_extent, grid.lon, grid.lat, order=0)
+    trees, grass = np.isin(C, (10, 20, 95)), np.isin(C, (30, 40, 90, 100))
+    # flat meadows are green; thin grass on steep ground is mostly bare rock with specks of green
+    grass = grass * np.where(slope < 0.27, 0.56, 0.45)
+    green = nd.gaussian_filter(trees * 1.0 + grass + (C == 50) * 0.5 + (C == 80) * 0.5, 0.75 * ppm) > 0.52
+    green = merge_small(green.astype(np.int64), a * 3 * ppm ** 2).astype(bool)
+    h = nd.gaussian_filter(hs, 0.3 * ppm)
+    level = (h < SHADE_BELOW).astype(np.int64) + (h < DEEP_BELOW)
+    lab = np.where(green, FOREST, ROCK) + level
+    if max_colors < 8:
+        lab[lab == FOREST_DEEP] = FOREST_SHADE
+    if max_colors < 7:
+        lab[lab == ROCK_DEEP] = ROCK_SHADE
+
+    ice = grid.burn(feats['glacier']) if feats else C == 70
+    wet = grid.burn(feats['water']) if feats else np.zeros_like(green)
+    # sea, and lakes when OpenStreetMap is unavailable: flat patches that the land cover calls water
+    cc, n = nd.label(((C == 80) | ((C == 0) & (D < 1.0))) & ~wet)
+    if n:
+        size = np.bincount(cc.ravel(), minlength=n + 1)
+        steep = nd.mean(np.degrees(np.arctan(slope)), cc, np.arange(n + 1))
+        need = (400 if feats else 6) * ppm ** 2          # with OpenStreetMap only the sea is still missing
+        wet |= ((size > need) & (steep < WATER_MAX_SLOPE_DEG) & (np.arange(n + 1) > 0))[cc]
+    for mask, zone, least in ((ice, GLACIER, a), (wet, WATER, MIN_WATER_MM2)):
+        if mask.any():
+            mask = nd.gaussian_filter(mask.astype(np.float32), 0.12 * ppm) > 0.45
+            cc, n = nd.label(mask)
+            lab[mask & (np.bincount(cc.ravel())[cc] >= least * ppm ** 2)] = zone
+    lab = merge_small(lab, a * ppm ** 2, fixed=(WATER, GLACIER))
+    n_green, n_trees = np.count_nonzero(green), np.count_nonzero(green & trees)
+    return {'lab': lab, 'hs': hs, 'slope': slope, 'dem': D, 'woods': n_trees >= 0.5 * n_green}
+
+
+def zone_name(zone, areas):
+    n = ZONES[zone][0]
+    return n if areas['woods'] else n.replace("Forest", "Grass")
+
+
+# ---------------------------------------------------------------------------------------------
+# Lettering
+# ---------------------------------------------------------------------------------------------
+def _box(b, pad):
+    from shapely.geometry import box
+    return box(b[0] - pad, b[1] - pad, b[2] + pad, b[3] + pad)
+
+
+def place_labels(grid, areas, feats, line_mm, k, max_peaks=8, max_waters=6):
+    """Named peaks (triangle, name, feet) and lakes / rivers. Returns (strokes, shapely shapes to keep clear)."""
+    from shapely.geometry import Point, LineString, box
+    from shapely.ops import linemerge, unary_union
+    strokes, keep = [], []
+    inside = box(*grid.frame).buffer(-1.0)
+    _, _, cap, small = caps(line_mm, k)
+
+    def free(shapes):
+        return all(inside.contains(s) and all(not s.intersects(t) for t in keep) for s in shapes)
+
+    # peaks: well-known ones first, then by height
+    peaks = []
+    r = max(2, int(round(60.0 / grid.mpp)))
+    for p in feats['peaks']:
+        x, y = grid.to_mm([[p['lon'], p['lat']]])[0]
+        if not inside.contains(Point(x, y)):
+            continue
+        i, j = grid.index([x, y])
+        top = float(areas['dem'][max(0, i[0] - r):i[0] + r + 1, max(0, j[0] - r):j[0] + r + 1].max())
+        peaks.append((not p['known'], -(p['ele_m'] or top), p['name'], x, y))
+    spots = []
+    for _, neg, name, x, y in sorted(peaks):
+        if len(spots) >= max_peaks or any(np.hypot(x - u, y - v) < 14.0 * k for u, v in spots):
+            continue
+        dot = Point(x, y).buffer(1.6 * k + 0.2)
+        sides = [(-1, 'right'), (1, 'left')]
+        ahead = [np.count_nonzero(areas['lab'][grid.index([[x + s * u * k, y] for u in range(2, 24)])] == WATER)
+                 for s, _ in sides]
+        if ahead[0] > ahead[1]:                          # keep the name off a river if the other side is clear
+            sides.reverse()
+        for side, anchor in sides:
+            t1, b1 = vector_text(name, x + side * 2.3 * k, y + 0.3, cap, anchor=anchor)
+            t2, b2 = vector_text(f"{-neg * 3.28084:.0f}", x + side * 2.3 * k, y - small - 0.8, small, anchor=anchor)
+            if b1 is None or b2 is None:
+                break
+            shapes = [box(min(b1[0], b2[0]) - 0.5, b2[1] - 0.5, max(b1[2], b2[2]) + 0.5, b1[3] + 0.5), dot]
+            if free(shapes):
+                tri = np.array([[-1.1, -0.8], [1.1, -0.8], [0.0, 1.2], [-1.1, -0.8]]) * k + [x, y]
+                strokes += t1 + t2 + [tri]
+                keep += shapes
+                spots.append((x, y))
+                break
+
+    # lakes and glaciers by size, rivers by length
+    wants = []
+    for a in feats['water'] + feats['glacier']:
+        if a['name']:
+            from shapely.geometry import Polygon
+            g = unary_union([Polygon(grid.to_mm(q)).buffer(0) for q in a['rings']]).intersection(box(*grid.frame))
+            if g.area > 5.0:
+                wants.append((g.area ** 0.5 * 2.0, a['name'], g.representative_point(), True))
+    named = {}
+    for v in feats['rivers']:
+        if v['name']:
+            named.setdefault(v['name'], []).append(LineString(grid.to_mm(v['line'])))
+    for name, ls in named.items():
+        g = unary_union(ls).intersection(box(*grid.frame))
+        g = linemerge(g) if g.geom_type == 'MultiLineString' else g
+        if g.length > 25.0:
+            line = max(getattr(g, 'geoms', [g]), key=lambda q: q.length)
+            wants.append((g.length * 0.4, name, line, False))
+    done = set()
+    for _, name, g, area in sorted(wants, key=lambda q: -q[0]):
+        if len(done) >= max_waters:
+            break
+        if name in done:
+            continue
+        pts = [g] if area else [g.interpolate(f, normalized=True) for f in (0.5, 0.35, 0.65, 0.2, 0.8)]
+        for p, dy in [(p, dy) for p in pts for dy in ((-0.5 * small, 3.0, -3.0 - small) if area
+                                                      else (1.8, -1.8 - small))]:
+            t, b = vector_text(name, p.x, p.y + dy, small, anchor='center')
+            if b and free([_box(b, 0.5)]):
+                strokes += t
+                keep.append(_box(b, 0.5))
+                done.add(name)
+                break
+    return strokes, keep
+
+
+def number_areas(grid, lab, keep, zones, line_mm, k):
+    """A small number in the roomiest spot of every area wide enough for one."""
+    from shapely.geometry import Point
+    from shapely.strtree import STRtree
+    cap = max(1.5, 3.0 * line_mm, 1.5 * k)
+    room = cap * 0.95 + 0.6
+    tree = STRtree(keep) if keep else None
+    strokes, clear = [], []
+    for z, n in zones.items():
+        cc, _ = nd.label(lab == z)
+        for q, s in enumerate(nd.find_objects(cc), 1):
+            dist = nd.distance_transform_edt(np.pad(cc[s] == q, 1))
+            i, j = np.unravel_index(dist.argmax(), dist.shape)
+            if dist[i, j] / grid.ppm < room:
+                continue
+            x = grid.frame[0] + (s[1].start + j - 0.5) / grid.ppm
+            y = grid.frame[3] - (s[0].start + i - 0.5) / grid.ppm
+            spot = Point(x, y).buffer(0.75 * cap)
+            if tree is not None and len(tree.query(spot, predicate='intersects')):
+                continue
+            strokes += vector_text(str(n), x, y - cap / 2.0, cap, anchor='center')[0]
+            clear.append(spot)
+    return strokes, clear
+
+
+def _dense(p, step):
+    """The polyline with a point at least every 'step' mm, without repeated points."""
+    p = np.asarray(p, dtype=float)
+    d = np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(p, axis=0).T))])
+    new = np.concatenate([[True], np.diff(d) > 1e-9])
+    p, d = p[new], d[new]
+    if len(p) < 2:
+        return p
+    at = np.union1d(d, np.linspace(0.0, d[-1], int(np.ceil(d[-1] / step)) + 1))
+    return np.column_stack([np.interp(at, d, p[:, 0]), np.interp(at, d, p[:, 1])])
+
+
+def _pieces(line, clear, inside=None, shortest=0.8):
+    """line minus the prepared 'clear' shape, as arrays."""
+    from shapely.geometry import LineString
+    if len(line) < 2:
+        return []
+    g = LineString(line)
+    if inside is not None:
+        g = g.intersection(inside)
+    if clear is not None:
+        g = g.difference(clear)
+    return [np.asarray(q.coords) for q in getattr(g, 'geoms', [g])
+            if q.geom_type == 'LineString' and q.length >= shortest]
+
+
+def trim_segments(segments, grid, areas, clear, interval_ft, index_every):
+    """Cuts the other map strokes to the frame. Contours are also kept clear of the lettering, and ordinary
+    ones stop on cliffs where they would touch; index contours always go through."""
+    from shapely.geometry import box
+    frame, fr = box(*grid.frame), PaperFrame(grid.extent, grid.pw, grid.ph, False, 'Earth')
+    gap = interval_ft * 0.3048 / np.maximum(nd.gaussian_filter(areas['slope'], 0.6 * grid.ppm), 1e-6) / grid.m_per_mm
+    crowded = gap < CONTOUR_GAP_MM
+    out = []
+    for s in segments:
+        mm = grid.to_mm(s['seg'])
+        contour = s.get('layer') == 'contours'
+        runs = [mm]
+        if contour and not (index_every and round(s['level'] / interval_ft) % index_every == 0) and len(mm) > 1:
+            mm = _dense(mm, 0.5)
+            if len(mm) < 2:
+                continue
+            ok = ~crowded[grid.index(mm)]
+            ok = nd.binary_closing(nd.binary_opening(ok, iterations=3), iterations=5) | ok
+            runs = [mm[r[0]] for r in nd.find_objects(nd.label(ok)[0]) if r[0].stop - r[0].start >= 4]
+        for run in runs:
+            for piece in _pieces(run, clear if contour else None, frame, 2.5 if contour else 0.05):
+                out.append(dict(s, seg=fr.to_data(piece)))
+    return out
+
+
+# ---------------------------------------------------------------------------------------------
+# The whole template
+# ---------------------------------------------------------------------------------------------
+def build(segments, dem_m, dem_extent, cover, cover_extent, feats, extent, pw, ph, opts):
+    """opts: pen, line_mm, colors (6-8), min_mm2, numbers, boxes, interval_ft, index_every.
+    segments: the strokes drawn so far (contours...). feats None = OpenStreetMap was unavailable.
+    Returns (all segments, info); info feeds the painted preview."""
+    from shapely.geometry import LineString
+    from shapely.ops import unary_union
+    line_mm = float(opts.get('line_mm', 0.5))
+    boxes = opts.get('boxes', True)
+    # The number of rows of boxes sets the frame, and the frame sets which colors occur: start with all of them.
+    frame, cells, k = page_layout(pw, ph, len(ZONES), boxes, line_mm)
+    for _ in range(2):
+        grid = _Grid(extent, pw, ph, frame)
+        areas = color_areas(grid, dem_m, dem_extent, cover, cover_extent, feats, opts.get('min_mm2', 7.0),
+                            opts.get('colors', 8))
+        # streams too narrow to be an area are painted as a line, so they need the water box as well
+        used = [z for z in ZONES if (areas['lab'] == z).any() or (z == WATER and feats and feats['rivers'])]
+        new_frame, cells, k = page_layout(pw, ph, len(used), boxes, line_mm)
+        if np.allclose(new_frame, frame):
+            break
+        frame = new_frame
+    lab = areas['lab']
+    grid_frame = grid.frame
+    number = {z: i for i, z in enumerate(used, 1)}
+
+    label_strokes, keep = place_labels(grid, areas, feats, line_mm, k) if feats else ([], [])
+    if opts.get('numbers', True):
+        s, c = number_areas(grid, lab, keep, number, line_mm, k)
+        label_strokes += s
+        keep = keep + c
+    clear = unary_union(keep) if keep else None
+
+    from shapely.geometry import box
+    inside = box(*grid_frame)
+    lines, streams = [], []
+    for b in shared_borders(lab, grid.ppm):
+        lines += _pieces(np.column_stack([grid_frame[0] + b[:, 0], grid_frame[3] - b[:, 1]]), clear, None, 0.3)
+    wet = nd.binary_dilation(lab == WATER, iterations=2)
+    for v in (feats['rivers'] if feats else []):
+        for p in _pieces(grid.to_mm(v['line']), None, inside):
+            p = _dense(p, 0.3)
+            dry = ~wet[grid.index(p)]                       # inside a wide river or lake the banks are enough
+            for r in nd.find_objects(nd.label(dry)[0]):
+                if r[0].stop - r[0].start >= 4:
+                    run = np.asarray(LineString(p[r[0]]).simplify(0.05).coords)
+                    streams.append(run)
+                    lines += _pieces(run, clear, None, 0.6)
+    x0, y0, x1, y1 = grid_frame
+    lines.append(np.array([[x0, y0], [x1, y0], [x1, y1], [x0, y1], [x0, y0]]))
+
+    cap_name, cap_num, _, _ = caps(line_mm, k)
+    samples = []
+    for z, (x, y, w, h) in zip(used, cells):
+        samples.append((z, (x, y, x + w, y + h)))
+        label_strokes.append(np.array([[x, y], [x + w, y], [x + w, y + h], [x, y + h], [x, y]]))
+        label_strokes += vector_text(str(number[z]), x + w + 1.5, y + h - cap_num, cap_num)[0]
+        label_strokes += vector_text(zone_name(z, areas), x + w + 1.5, y + 0.6 * k, cap_name)[0]
+
+    fr = PaperFrame(extent, pw, ph, False, 'Earth')
+    out = trim_segments(segments, grid, areas, clear, float(opts['interval_ft']), int(opts.get('index_every') or 0))
+    for layer, group in ((OUTLINE_LAYER, lines), (LABEL_LAYER, label_strokes)):
+        out += [{'type': 'border', 'layer': layer, 'seg': fr.to_data(p), 'level': 0, 'pen_id': opts['pen']}
+                for p in group if len(p) >= 2]
+    n_areas = sum(nd.label(lab == z)[1] for z in used)
+    info = {'lab': lab.astype(np.uint8), 'hs': areas['hs'].astype(np.float32), 'frame': grid_frame, 'samples': samples,
+            'streams': streams, 'extent': list(extent), 'pw': pw, 'ph': ph, 'n_areas': n_areas,
+            'zones': [(z, number[z], zone_name(z, areas)) for z in used]}
+    return out, info
+
+
+def painted(info, colors=None, paper='#FFFFFF', px_per_mm=5.0, max_px=2400):
+    """The sheet as it might look painted: RGB uint8, whole page, first row at the top."""
+    from PIL import Image, ImageDraw
+    pw, ph = info['pw'], info['ph']
+    s = min(px_per_mm, max_px / max(pw, ph))
+    W, H = int(round(pw * s)), int(round(ph * s))
+
+    def px(x0, y0, x1, y1):
+        return slice(int(round((ph - y1) * s)), int(round((ph - y0) * s))), slice(int(round(x0 * s)), int(round(x1 * s)))
+
+    zone, strength = np.zeros((H, W), np.uint8), np.ones((H, W), np.float32)
+    a = px(*info['frame'])
+    size = (a[1].stop - a[1].start, a[0].stop - a[0].start)
+    zone[a] = np.asarray(Image.fromarray(info['lab']).resize(size, Image.NEAREST))
+    tone = np.clip(1.0 + 0.6 * (0.55 - nd.gaussian_filter(info['hs'], 1.5)), 0.75, 1.25)
+    strength[a] = np.asarray(Image.fromarray(tone.astype(np.float32)).resize(size, Image.BILINEAR))
+    if info['streams']:
+        im = Image.fromarray(zone)
+        d = ImageDraw.Draw(im)
+        for p in info['streams']:
+            d.line([(x * s, (ph - y) * s) for x, y in p], fill=WATER, width=max(1, int(round(0.8 * s))))
+        zone = np.array(im)
+    for z, b in info['samples']:
+        q = px(*b)
+        zone[q] = z
+        strength[q] = np.linspace(1.5, 0.45, q[1].stop - q[1].start)     # strong to watery
+    table = np.ones((max(ZONES) + 1, 3), np.float32)
+    for z, (_, c) in ZONES.items():
+        c = (colors or {}).get(z, c).lstrip('#')
+        table[z] = [max(1, int(c[i:i + 2], 16)) / 255.0 for i in (0, 2, 4)]
+    base = np.array([int(paper.lstrip('#')[i:i + 2], 16) / 255.0 for i in (0, 2, 4)], np.float32)
+    return (np.clip(base * table[zone] ** strength[..., None], 0, 1) * 255.0 + 0.5).astype(np.uint8)

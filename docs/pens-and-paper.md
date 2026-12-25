@@ -24,7 +24,8 @@ Open it with **Tools › Pens…** or the **Pens…** button under the preview. 
 
 The built-in set covers Pilot G2 gel pens (0.38 mm black, blue and red; 0.7 mm black, pink, orange, cyan,
 blue, red, green, yellow and purple), Sakura Gelly Roll opaque white in 05, 08 and 10, and a **Cutter
-Blade** tool pen. Edit the list to match what you own.
+Blade** tool pen. For watercolor templates there are also a 0.5 mm pencil and Stabilo fineliners in brown and
+black; the colour fill leaves these three out unless you tick them. Edit the list to match what you own.
 
 ## Calibration sheet
 
@@ -70,6 +71,16 @@ usual construction-paper colours, or a custom colour.
   **Use light pens (dark paper)** button.
 
 <p align="center"><img src="images/moon_white_on_black.png" width="45%" alt="White contours on black paper"></p>
+
+## Watercolor paper
+
+- Stabilo lists its point 88 fineliner as
+  [not water resistant](https://www.stabilo.com/uk/fineliner-stabilo-point-88/88-45-2-20), so contour lines
+  drawn with it will probably run when you paint over them. Try pen, paper and paint on a scrap first, or use a
+  waterproof pigment liner.
+- Pencil lines stay put under paint. A mechanical pencil lead must reach the paper at the same height as your pens;
+  check it with **Tools › Calibrate pen & knife heights**.
+- Tape the sheet down on all sides. Rough paper needs a slower feed than card.
 
 ## Tips
 
