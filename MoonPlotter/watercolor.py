@@ -406,14 +406,14 @@ def spaced_text(text, cx, y, cap, room):
 
 
 def auto_title(feats, extent):
-    """The best-known, highest summit in the middle half of the map, in lower case like a book page."""
+    """The best-known, highest summit in the middle half of the map, as it is written on maps."""
     cx, cy = (extent[0] + extent[1]) / 2.0, (extent[2] + extent[3]) / 2.0
     near = []
     for p in (feats or {}).get('peaks', []):
         d = max(abs(p['lon'] - cx) / (extent[1] - extent[0]), abs(p['lat'] - cy) / (extent[3] - extent[2]))
         if p['name'] and d < 0.25:
             near.append((not p['known'], -(p['ele_m'] or 0.0), d, p['name']))
-    return min(near)[3].lower() if near else ""
+    return min(near)[3] if near else ""
 
 
 # ---------------------------------------------------------------------------------------------
@@ -753,6 +753,7 @@ def build(segments, dem_m, dem_extent, cover, cover_extent, feats, extent, pw, p
     boxes = opts.get('boxes', True)
     mixes = {**MIXES, **(opts.get('mixes') or {})}
     title = (opts.get('title') or auto_title(feats, extent)) if opts.get('show_title', True) else ""
+    title = title[:1].upper() + title[1:]                 # sentence case; names keep their own capitals
 
     def layout(zones):
         return page_layout(pw, ph, [mixes[z] for z in zones] if boxes else [], line_mm, bool(title))

@@ -729,12 +729,13 @@ def test_watercolor_template_layout():
         assert set(np.unique(info['lab'])) <= {z for z, _ in info['samples']}
         boxes = [b for _, b in info['samples']]
         assert all(b[3] < y0 and b[1] > 0 and b[0] > 0 and b[2] < pw for b in boxes)
-        assert info['title'] == 'test dome' and y1 < ph - 8.0                    # room for the title
+        assert info['title'] == 'Test Dome' and y1 < ph - 8.0                    # room for the title
         assert all(a[2] <= b[0] or b[2] <= a[0] or a[3] <= b[1] or b[3] <= a[1]
                    for i, a in enumerate(boxes) for b in boxes[i + 1:])
 
 
 def test_watercolor_colors_and_detail():
+    assert _watercolor_case(title='the big climb')[2]['title'] == 'The big climb'
     WC, _, info, _ = _watercolor_case()
     names = {n for _, _, n in info['zones']}
     assert 'Water' in names and len(names) <= 8
