@@ -42,13 +42,13 @@ PAINTS = {
 ZONES = {WATER: "Water", FOREST: "Forest", FOREST_SHADE: "Forest shade", FOREST_DEEP: "Forest deep shade",
          ROCK: "Rock", ROCK_SHADE: "Rock shade", ROCK_DEEP: "Rock deep shade", GLACIER: "Glacier"}
 # zone -> (paint, second paint or None, strength). Two paints are mixed 3 parts to 1. Strength 1 is a strong wash.
-MIXES = {WATER: ('cerulean blue', None, 1.0),
+MIXES = {WATER: ('cerulean blue', None, 0.95),
          FOREST: ('permanent green', None, 0.25),
-         FOREST_SHADE: ('green deep', None, 0.45),
-         FOREST_DEEP: ('green deep', 'burnt umber', 0.75),
-         ROCK: ('yellow ochre', None, 0.10),
-         ROCK_SHADE: ('burnt umber', None, 0.30),
-         ROCK_DEEP: ('burnt umber', 'ultramarine', 0.60),
+         FOREST_SHADE: ('green deep', 'yellow ochre', 0.45),
+         FOREST_DEEP: ('green deep', 'burnt umber', 0.65),
+         ROCK: ('burnt umber', None, 0.07),
+         ROCK_SHADE: ('burnt umber', 'ultramarine', 0.30),
+         ROCK_DEEP: ('lamp black', 'burnt umber', 0.40),
          GLACIER: ('cerulean blue', None, 0.30)}
 OUTLINE_LAYER, LABEL_LAYER = 'wc_outlines', 'wc_labels'
 LAYERS = (OUTLINE_LAYER, LABEL_LAYER)
@@ -57,7 +57,9 @@ LAYER_LABELS = {OUTLINE_LAYER: 'Watercolor outlines', LABEL_LAYER: 'Watercolor l
 SHADE_BELOW, DEEP_BELOW = 0.60, 0.30      # hillshade limits (flat ground is 0.71)
 MIN_WATER_MM2 = 1.2
 WATER_MAX_SLOPE_DEG = 8.0     # land cover can mistake a dark cliff for water; real lakes are flat
-CONTOUR_GAP_MM = 0.40         # ordinary contours stop where they would come closer than this (cliffs)
+CONTOUR_GAP_MM = 1.0          # where contours would come closer than this, every other one is left out (then every
+                              # fourth, eighth), so that steep ground isn't solid ink and its paint still shows
+CLIFF_SLOPE = (0.95, 1.35)    # rise over run where land-cover forest turns into rock wall (about 43 to 53 degrees)
 CONTOUR_LINES_FACTOR = 1.75   # more contour lines than a plain map: they carry the shape of the ground
 GRID_PX_PER_MM, MAX_GRID_PX = 6.0, 2200
 
@@ -328,7 +330,8 @@ def mix_color(mix):
 def mix_lines(mix):
     """How to make the color, one short line each: ['green deep', '+ burnt umber', 'some water']."""
     a, b, strength = mix
-    water = "little water" if strength > 0.7 else "some water" if strength > 0.35 else "lots of water"
+    water = "little water" if strength > 0.7 else "some water" if strength > 0.35 else \
+        "lots of water" if strength > 0.12 else "almost all water"
     return [a] + ([f"+ {b}"] if b else []) + [water]
 
 
@@ -533,7 +536,8 @@ def color_areas(grid, dem_m, dem_extent, cover, cover_extent, feats, min_mm2=7.0
     d = nd.gaussian_filter(D, 0.32 * ppm)
     hs, slope = hillshade(d, grid.mpp)
     C = _sample(cover, cover_extent, grid.lon, grid.lat, order=0)
-    trees, grass = np.isin(C, (10, 20, 95)), np.isin(C, (30, 40, 90, 100))
+    wall = np.clip((nd.gaussian_filter(slope, 0.5 * ppm) - CLIFF_SLOPE[0]) / (CLIFF_SLOPE[1] - CLIFF_SLOPE[0]), 0, 1)
+    trees, grass = np.isin(C, (10, 20, 95)) * (1.0 - wall), np.isin(C, (30, 40, 90, 100))
     # flat meadows are green; thin grass on steep ground is mostly bare rock with specks of green
     grass = grass * np.where(slope < 0.27, 0.56, 0.45)
     green = nd.gaussian_filter(trees * 1.0 + grass + (C == 50) * 0.5 + (C == 80) * 0.5, 0.75 * ppm) > 0.52
@@ -561,7 +565,7 @@ def color_areas(grid, dem_m, dem_extent, cover, cover_extent, feats, min_mm2=7.0
             cc, n = nd.label(mask)
             lab[mask & (np.bincount(cc.ravel())[cc] >= least * ppm ** 2)] = zone
     lab = merge_small(lab, a * ppm ** 2, fixed=(WATER, GLACIER))
-    n_green, n_trees = np.count_nonzero(green), np.count_nonzero(green & trees)
+    n_green, n_trees = np.count_nonzero(green), np.count_nonzero(green & (trees > 0.5))
     return {'lab': lab, 'hs': hs, 'slope': slope, 'dem': D, 'woods': n_trees >= 0.5 * n_green}
 
 
@@ -709,24 +713,25 @@ def _pieces(line, clear, inside=None, shortest=0.8):
             if q.geom_type == 'LineString' and q.length >= shortest]
 
 
-def trim_segments(segments, grid, areas, clear, interval_ft, index_every):
-    """Cuts the other map strokes to the frame. Contours are also kept clear of the lettering, and ordinary
-    ones stop on cliffs where they would touch; index contours always go through."""
+def trim_segments(segments, grid, areas, clear, interval_ft):
+    """Cuts the other map strokes to the frame. Contours are also kept clear of the lettering and thinned
+    out on steep ground (see CONTOUR_GAP_MM)."""
     from shapely.geometry import box
     frame, fr = box(*grid.frame), PaperFrame(grid.extent, grid.pw, grid.ph, False, 'Earth')
     gap = interval_ft * 0.3048 / np.maximum(nd.gaussian_filter(areas['slope'], 0.6 * grid.ppm), 1e-6) / grid.m_per_mm
-    crowded = gap < CONTOUR_GAP_MM
+    skip = np.clip(np.ceil(np.log2(CONTOUR_GAP_MM / gap)), 0, 5).astype(int)      # keep every 2 ** skip-th line
     out = []
     for s in segments:
         mm = grid.to_mm(s['seg'])
         contour = s.get('layer') == 'contours'
         runs = [mm]
-        if contour and not (index_every and round(s['level'] / interval_ft) % index_every == 0) and len(mm) > 1:
+        if contour and len(mm) > 1:
             mm = _dense(mm, 0.5)
             if len(mm) < 2:
                 continue
-            ok = ~crowded[grid.index(mm)]
-            ok = nd.binary_closing(nd.binary_opening(ok, iterations=3), iterations=5) | ok
+            number = int(round(s['level'] / interval_ft))
+            ok = number % (2 ** skip[grid.index(mm)]) == 0
+            ok = nd.binary_opening(nd.binary_closing(ok, iterations=8), iterations=6)      # no crumbs
             runs = [mm[r[0]] for r in nd.find_objects(nd.label(ok)[0]) if r[0].stop - r[0].start >= 4]
         for run in runs:
             for piece in _pieces(run, clear if contour else None, frame, 2.5 if contour else 0.05):
@@ -739,7 +744,7 @@ def trim_segments(segments, grid, areas, clear, interval_ft, index_every):
 # ---------------------------------------------------------------------------------------------
 def build(segments, dem_m, dem_extent, cover, cover_extent, feats, extent, pw, ph, opts):
     """opts: pen, line_mm, colors (6-8), min_mm2, numbers, boxes, mixes {zone: mix}, show_title, title
-    ('' = automatic), interval_ft, index_every.
+    ('' = automatic), interval_ft.
     segments: the strokes drawn so far (contours...). feats None = OpenStreetMap was unavailable.
     Returns (all segments, info); info feeds the painted preview."""
     from shapely.geometry import LineString
@@ -807,7 +812,7 @@ def build(segments, dem_m, dem_extent, cover, cover_extent, feats, extent, pw, p
             label_strokes += vector_text(text, x + w / 2.0, base - i * 1.75 * cap_name, cap_name, anchor='center')[0]
 
     fr = PaperFrame(extent, pw, ph, False, 'Earth')
-    out = trim_segments(segments, grid, areas, clear, float(opts['interval_ft']), int(opts.get('index_every') or 0))
+    out = trim_segments(segments, grid, areas, clear, float(opts['interval_ft']))
     for layer, group in ((OUTLINE_LAYER, lines), (LABEL_LAYER, label_strokes)):
         out += [{'type': 'border', 'layer': layer, 'seg': fr.to_data(p), 'level': 0, 'pen_id': opts['pen']}
                 for p in group if len(p) >= 2]
@@ -832,7 +837,7 @@ def painted(info, mixes=None, paper='#FFFFFF', px_per_mm=5.0, max_px=2400):
     a = px(*info['frame'])
     size = (a[1].stop - a[1].start, a[0].stop - a[0].start)
     zone[a] = np.asarray(Image.fromarray(info['lab']).resize(size, Image.NEAREST))
-    tone = np.clip(1.0 + 0.6 * (0.55 - nd.gaussian_filter(info['hs'], 1.5)), 0.75, 1.25)
+    tone = np.clip(1.0 + 0.3 * (0.55 - nd.gaussian_filter(info['hs'], 1.5)), 0.9, 1.1)
     strength[a] = np.asarray(Image.fromarray(tone.astype(np.float32)).resize(size, Image.BILINEAR))
     if info['streams']:
         im = Image.fromarray(zone)

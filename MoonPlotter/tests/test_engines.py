@@ -703,7 +703,7 @@ def _watercolor_case(pw=190.0, ph=215.0, feats=True, **opts):
     contours = generate_contours(dem, ext, ext, _params(
         active_planet='Earth', interval_ft=200, index_interval=5, dem_multiplier=3.28084, dem_extent=ext,
         show_borders=False, paper_w_mm=pw, paper_h_mm=ph))
-    o = dict(pen='pencil', line_mm=0.5, colors=8, min_mm2=7.0, numbers=True, boxes=True, interval_ft=200, index_every=5)
+    o = dict(pen='pencil', line_mm=0.5, colors=8, min_mm2=7.0, numbers=True, boxes=True, interval_ft=200)
     o.update(opts)
     segs, info = WC.build(contours, dem, ext, cover, ext, f if feats else None, ext, pw, ph, o)
     return WC, segs, info, ext

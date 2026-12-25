@@ -154,15 +154,16 @@ for you to paint. A fill turns the map's tone into lines or dots.
 
 Earth only. Tick **Watercolor template** and draw a close-up, best 3 to 5 miles wide (25 miles at most). The
 plotter draws the outlines of 6 to 8 colors, and you paint them. Forest and bare rock each get a sunlit, a
-shaded and a deep shade color; water and glaciers have their own. Contour lines carry the shape of the ground.
+shaded and a deep shade color; water and glaciers have their own. Contour lines carry the shape of the ground;
+on steep slopes some are left out so the paint shows. Slopes too steep for trees count as rock.
 
-<p align="center"><img src="images/watercolor_half_dome.png" width="50%" alt="Watercolor template of Half Dome with the painted preview, title and color palette"></p>
+<p align="center"><img src="images/watercolor_half_dome.jpg" width="50%" alt="Watercolor template of Half Dome with the painted preview, title and color palette"></p>
 
 - **Outlines drawn with**: the tool for outlines, names and boxes, a pencil by default. Ticking the template also
   sets the contour pens to **Stabilo Brown**; pick another in **Contours** if you like. Unticking it brings your
   earlier pens back. Many fineliners run when they get wet: see [Pens and paper](pens-and-paper.md#watercolor-paper).
 - **Most colors to use**: 6 to 8. The map may need fewer; colors it doesn't use get no palette box.
-- **Colors**: each one is a paint, or 3 parts of one paint to 1 part of another, with little, some or lots of
+- **Colors**: each one is a paint, or 3 parts of one paint to 1 part of another, with a stated amount of
   water. They come from the 18 paints of the Emily Lex Studio set. Double-click a color to mix it from other
   paints; the preview and the names on the sheet change with it.
 - **Smallest area to paint**: smaller areas join their neighbours. Slide right for an easier painting.
