@@ -16,6 +16,7 @@ from hatch_engine import generate_hatches, srgb_to_linear, linear_to_srgb
 from sites import site_segments
 from regions import UNIT_MULT
 import ski
+import watercolor
 
 COLOR_PX_PER_MM = 4.0      # colour map resolution requested for hatching (0.25 mm / px)
 MAX_COLOR_PX = 4000
@@ -265,6 +266,15 @@ class RenderWorker(QThread):
             lake = self.params.get('lake') if self.planet == 'Earth' else None    # lake bathymetry region
             segments = []
             dem_cache = None
+            wc = self.params.get('watercolor') if self.planet == 'Earth' and not lake else None
+            if wc:                                              # downloads what is missing, once per area
+                watercolor.check_area(extent)
+                region, note = watercolor.ensure_elevation(extent, self.progress.emit)
+                if region is None:
+                    raise ValueError("A watercolor template needs sharper elevation data than the global map. " + note)
+                self.params['regional_dem'] = {k: region.get(k) for k in ('path', 'bounds', 'name')}
+                self.params['regional_dem']['units'] = region.get('units', 'm')
+                result['notes'] = [note] if note else []
 
             # ---------------- Contour layer ----------------
             if do_contours:
@@ -296,12 +306,17 @@ class RenderWorker(QThread):
                 result.update({'dem_data': dem_data, 'min_e': min_e, 'max_e': max_e, 'dem_mult': mult})
 
             # ---------------- Fill / hatch layer ----------------
-            if do_fill:
+            if do_fill and not wc:
                 segments += self._fill_layer(extent, lake, dem_cache)
 
             # ---------------- Points of interest ----------------
-            if self.params.get('sites'):
-                segments += site_segments(self.planet, set(self.params['sites']), extent, self.params,
+            feats = self._watercolor_features(extent, result) if wc else None
+            sites = set(self.params.get('sites') or ())
+            if feats:                                           # the template already names these summits
+                named = {p['name'].lower() for p in feats['peaks']}
+                sites = {s for s in sites if str(s).lower() not in named}
+            if sites:
+                segments += site_segments(self.planet, sites, extent, self.params,
                                           label=self.params.get('site_labels', True))
 
             # ---------------- Ski resort lifts / runs (OpenStreetMap) ----------------
@@ -311,12 +326,37 @@ class RenderWorker(QThread):
                 segments += ski.segments(data, extent, float(self.params.get('paper_w_mm', 100.0)),
                                          float(self.params.get('paper_h_mm', 100.0)), self.params.get('ski_opts') or {})
 
+            # ---------------- Watercolor template: areas to paint, names, sample boxes ----------------
+            if wc:
+                segments, result['watercolor'] = self._watercolor_layer(extent, wc, feats, segments, dem_cache)
+
             result['segments'] = segments
             self.result_ready.emit(result)
 
         except Exception as e:
             traceback.print_exc()
             self.error.emit(f"{type(e).__name__}: {e}")
+
+    def _watercolor_features(self, extent, result):
+        try:
+            return watercolor.features(extent, self.progress.emit, retry=self.fresh)
+        except OSError as e:
+            print(f"Watercolor: no OpenStreetMap data ({e})")
+            result['notes'].append("OpenStreetMap did not answer, so rivers, lakes and names may be missing. "
+                                   "Draw again later to add them.")
+            return None
+
+    def _watercolor_layer(self, extent, wc, feats, segments, dem_cache):
+        if dem_cache is None:                                   # contours are off
+            dem, dext, _, mult = self._read_dem(*extent, None)
+        else:
+            dem, dext, mult = dem_cache
+        cover, cover_extent = watercolor.land_cover(extent, self.progress.emit)
+        self.progress.emit("Working out the areas to paint...")
+        opts = dict(wc, interval_ft=self.params['interval_ft'])
+        return watercolor.build(segments, dem * mult * 0.3048, dext, cover, cover_extent, feats, extent,
+                                float(self.params.get('paper_w_mm', 100.0)),
+                                float(self.params.get('paper_h_mm', 100.0)), opts)
 
     def _fill_layer(self, extent, lake, dem_cache):
         lon_min, lon_max, lat_min, lat_max = extent

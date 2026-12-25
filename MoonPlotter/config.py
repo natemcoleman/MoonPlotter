@@ -225,6 +225,12 @@ def default_pens():
                        'width': 0.40, 'opacity': 0.85, 'feed': 650, 'favorite': True},
         'white_gr10': {'id': 'white_gr10', 'name': 'White Gelly Roll 10 (0.5)', 'color': '#F6F6F2',
                        'width': 0.50, 'opacity': 0.85, 'feed': 500},
+        # Watercolor templates (Color section). 'fill_off': not ticked for the colour fill unless you ask for it.
+        'pencil': {'id': 'pencil', 'name': 'Pencil (0.5)', 'color': '#55555A', 'width': 0.50, 'fill_off': True},
+        'stabilo_brown': {'id': 'stabilo_brown', 'name': 'Stabilo Brown (0.4)', 'color': '#7A4A2B',
+                          'width': 0.40, 'fill_off': True},
+        'stabilo_black': {'id': 'stabilo_black', 'name': 'Stabilo Black (0.4)', 'color': '#1A1A1A',
+                          'width': 0.40, 'fill_off': True},
         'cutter': {'id': 'cutter', 'name': 'Cutter Blade', 'color': '#0000FF', 'width': 0.1}
     }
 

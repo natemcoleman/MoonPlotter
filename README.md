@@ -25,11 +25,13 @@ path from NASA JPL data.</sub></p>
 - **Colour separation with the pens you own.** Tick the pens that are in stock and pick the paper colour,
   including black or coloured construction paper with opaque white gel pens. The app chooses a mix of
   your inks for each tone and previews it in true pen colours and line widths.
+- **Watercolor templates.** Pencil outlines of forest, rock and water in sun and shade, over fine contour lines,
+  with a palette of 6 to 8 paint mixes, for painting on watercolor paper.
 - **Map furniture** in single-stroke plotter lettering: title block, scale bar (miles or km), north arrow,
   coordinate grid and frame. Map lines are blanked behind the text.
 - **Points of interest** for each body, such as Apollo landing sites, Olympus Mons and Lake Tahoe, with
   labels you can plot.
-- **Sharper regional data on demand.** Fetch 30 m Copernicus elevation, Sentinel-2 or USGS aerial colour,
+- **Sharper regional data on demand.** Fetch 30 m Copernicus or 10 m USGS elevation, Sentinel-2 or USGS aerial colour,
   59 m lunar or 200 m Martian elevation for just the area you selected. You can also import any GeoTIFF.
 - **Solar System mode.** Plot real trajectories of 17 deep-space missions (Voyager, Pioneer, Cassini,
   New Horizons, Juno, Parker Solar Probe and more), downloaded from NASA JPL Horizons, on a compressed
@@ -93,7 +95,7 @@ time)** makes large areas and circle mode load several times faster. The
 1. The **Moon** is selected under **Source**. On the **Source map**, scroll to zoom and drag a box around an
    area.
 2. Click **Draw Map**. The contour interval is chosen automatically.
-3. Optionally, turn on **Fill / Hatching** or **Map furniture** and adjust them. The preview updates live.
+3. Optionally, turn on **Color** or **Map furniture** and adjust them. The preview updates live.
 4. **File › Save SVG…** to look at the result, or **File › Export G-code…** (`Ctrl+E`) for the plotter.
 5. Before your first real plot, read [Plotter setup](docs/plotter-setup.md). The pen height and bed
    offsets in `config.py` must match your machine.

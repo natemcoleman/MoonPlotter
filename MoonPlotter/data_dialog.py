@@ -18,7 +18,7 @@ selection falls inside it.</p>
 <ul>
 <li><b>Copernicus GLO-30</b> (30 m, land, global) - built into <i>Fetch</i>. Best general upgrade for mountains,
 canyons and volcanoes. (Copernicus DEM on AWS Open Data: <i>registry.opendata.aws/copernicus-dem</i>)</li>
-<li><b>USGS 3DEP 1/3 arc-second</b> (~10 m, USA) and 1 m lidar - download GeoTIFF tiles from
+<li><b>USGS 3DEP</b> (USA) - 10 m is built into <i>Fetch</i>. For 1 m lidar, download GeoTIFF tiles from
 <i>apps.nationalmap.gov/downloader</i> (Elevation Products (3DEP)), then <b>Import GeoTIFF</b>.</li>
 <li><b>GEBCO 2025</b> (15 arc-second ~450 m, land + ocean depths) - for coasts and sea floor. On
 <i>download.gebco.net</i> draw a box and choose <b>GeoTIFF</b>, then <b>Import GeoTIFF</b> (units: metres).</li>

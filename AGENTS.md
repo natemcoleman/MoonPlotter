@@ -7,7 +7,7 @@ are in [`docs/development.md`](docs/development.md). **Which file holds which fe
 [`docs/architecture.md`](docs/architecture.md). Where everything else lives is listed in section 2 under
 **Where state lives**; each fact is kept in one place only.
 
-Last updated: 25 November 2026 (state files consolidated).
+Last updated: 25 December 2026 (watercolor templates).
 
 ---
 
@@ -83,7 +83,7 @@ Repo: `github.com/natemcoleman/MoonPlotter`. Licence: MIT. Python 3.12 on Window
 - **Running:** open `MoonPlotter/main.py` in PyCharm and use **Run › Current File**. The window takes
   **30 to 45 s** to appear: importing `workers` → `contour_engine` loads geopandas and the Natural Earth
   borders.
-- **Tests:** run `python tests/test_engines.py` from `MoonPlotter/` (49 tests, all passing). They need the
+- **Tests:** run `python tests/test_engines.py` from `MoonPlotter/` (56 tests, all passing). They need the
   full stack (PyQt6, vpype, rasterio, shapely). Running from `tests/` creates
   a stray `tests/natural_earth/` folder (a known issue in `project_roadmap.md`); delete it, don't commit it.
 - **Line endings:** `.py` files use **CRLF**. Keep them CRLF when editing. Markdown docs are LF.
@@ -149,6 +149,7 @@ Key points:
 | `calib_dialog.py` | **Tools › Calibrate pen & knife heights** dialog. |
 | `dem_prep.py` | One-time `.ovr` overviews for the large global DEMs (**Tools › Speed up global elevation**). |
 | `city_roads.py` | **City road maps.** Nominatim boundary lookup, Overpass download in ~60 km² parts (resumable, split on failure), `cities/*.npz` cache (git-ignored), road classes, clip to boundary or rectangle, joining OSM pieces into long strokes, crowding check (pen-width raster + 3 mm window), title. No Qt. City mode in `main.py` is a paper mode (`mission_mode and city_mode`), like Image mode, so it doesn't use `RenderWorker`. City layers are in `FINE_LAYERS`, so vpype doesn't apply its 2 mm length filter, which would leave gaps between junctions. |
+| `watercolor.py` | **Watercolor template** (Color section, Earth close-ups). Runs in `RenderWorker` instead of the hatch layer; downloads 3DEP 10 m or Copernicus 30 m elevation, ESA WorldCover and OSM features on first draw. `build()` returns strokes plus `info` (`PlotterApp.wc_info`), which `painted()` turns into the preview. The paints are the owner's set (`PAINTS`), one mix per color (`MIXES`). Layers `wc_outlines` and `wc_labels` skip vpype's 2 mm filter. Map furniture is placed inside the map frame (`_deco_area()`). |
 
 ---
 
@@ -196,6 +197,7 @@ Key points:
 | Add a mission | `MISSIONS` in `missions.py` |
 | Change G-code structure or safety | `exporter.py` (ask the owner first), plus `tests/test_engines.py` |
 | Change machine heights | **Tools › Calibrate…** (writes `machine_settings.json`); defaults in `config.py` |
+| Change the watercolor paints or mixes | `PAINTS`, `MIXES` at the top of `watercolor.py` |
 | Change the layered cut-out packing or cutting | `layer_cut.py` (constants at the top) |
 | Change city road types, extras or the crowding check | `ROAD_CLASSES`, `EXTRAS`, `CROWD_*` at the top of `city_roads.py` |
 

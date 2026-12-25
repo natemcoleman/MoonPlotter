@@ -74,7 +74,7 @@ coastline, get sharper data for just that area:
 
 | Body | Built-in sources |
 |---|---|
-| Earth | Elevation 30 m: Copernicus GLO-30 (land only) · Colour 10 m: Sentinel-2 cloudless 2024 (EOX, global) · Colour ~1 m: USGS orthoimagery / NAIP (USA only) |
+| Earth | Elevation 30 m: Copernicus GLO-30 (land only) · Elevation 10 m: USGS 3DEP (USA only) · Colour 10 m: Sentinel-2 cloudless 2024 (EOX, global) · Colour ~1 m: USGS orthoimagery / NAIP (USA only) |
 | Moon | Elevation 59 m: LOLA + Kaguya merge (60°N–60°S) · Elevation 474 m: LOLA ldem_64 (global) · Colour 16k: LROC (global) |
 | Mars | Elevation 200 m: HRSC + MOLA blend (global) |
 
@@ -92,7 +92,7 @@ Elevation and colour are separate downloads. Fetch one of each for the same area
 elevation or colour, and the elevation units. Projected files, such as UTM, are re-projected to
 latitude/longitude. Good sources:
 
-- **USGS 3DEP** 1/3 arc-second (~10 m) and 1 m lidar, USA only:
+- **USGS 3DEP** 1 m lidar, USA only (the 10 m version is built into **Fetch**):
   [apps.nationalmap.gov/downloader](https://apps.nationalmap.gov/downloader/)
 - **GEBCO** (land and ocean depths): [download.gebco.net](https://download.gebco.net/). Draw a box and choose
   GeoTIFF.
@@ -166,15 +166,29 @@ time you load it. There is nothing to set up beforehand:
 Each city is saved as `MoonPlotter/cities/<name>.npz` (not in git; Washington, D.C. is about 2 MB). Delete the
 file to download fresh data. See [City road maps](city-maps.md).
 
+## Watercolor templates
+
+Nothing to install. The first **Draw Map** of a place downloads what the template needs, for the selection plus a
+15% border:
+
+| Data | Source | Kept in |
+|---|---|---|
+| Elevation | USGS 3DEP 10 m in the USA, else Copernicus GLO-30 30 m | `regions/` |
+| Forest, rock, water | ESA WorldCover 2021, 10 m | `watercolor/<place>.npz` |
+| Lakes, rivers, glaciers, peaks | OpenStreetMap | `watercolor/<place>.json` |
+
+Neither folder is in the repository. Delete a file to download fresh data.
+
 ## Licences and credits
 
 | Data | Licence / terms |
 |---|---|
 | NOAA ETOPO 2022, USGS 3DEP and orthoimagery, NASA SVS, USGS Astrogeology, JPL Horizons | US Government works, public domain. Credit is appreciated. |
 | Copernicus GLO-30 DEM | Free to use with attribution: "© DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA" |
+| ESA WorldCover 2021 | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Credit "© ESA WorldCover project / Contains modified Copernicus Sentinel data (2021) processed by ESA WorldCover consortium" on plots you share. |
 | Sentinel-2 cloudless (EOX) | **CC BY-NC-SA 4.0: non-commercial use only.** Credit: "Sentinel-2 cloudless by EOX IT Services GmbH (Contains modified Copernicus Sentinel data 2024)". Don't sell plots made with it. |
 | GEBCO | Public domain, with attribution to the GEBCO Compilation Group |
 | Natural Earth | Public domain |
-| OpenStreetMap (ski runs and lifts, lake shorelines, city roads, water, railways and parks) | [ODbL 1.0](https://www.openstreetmap.org/copyright). Credit "© OpenStreetMap contributors" on plots you share. |
+| OpenStreetMap (ski runs and lifts, lake shorelines, city roads, watercolor templates, water, railways and parks) | [ODbL 1.0](https://www.openstreetmap.org/copyright). Credit "© OpenStreetMap contributors" on plots you share. |
 
 Check each provider's current terms before using plots commercially.

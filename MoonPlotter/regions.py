@@ -48,6 +48,9 @@ REMOTE_SOURCES = {
         {'label': "Earth elevation 30 m - Copernicus GLO-30 (land)", 'kind': 'dem', 'tiles': 'copernicus30',
          'url': "https://copernicus-dem-30m.s3.amazonaws.com", 'extent': (-180.0, -90.0, 180.0, 90.0),
          'units': 'm', 'source': "Copernicus GLO-30 (ESA), 1 arc-second"},
+        {'label': "Earth elevation 10 m - USGS 3DEP (USA only)", 'kind': 'dem', 'tiles': '3dep13',
+         'url': "https://prd-tnm.s3.amazonaws.com/StagedProducts/Elevation/13/TIFF/current",
+         'extent': (-180.0, -15.0, 180.0, 75.0), 'units': 'm', 'source': "USGS 3D Elevation Program, 1/3 arc-second"},
         {'label': "Earth colour 10 m - Sentinel-2 cloudless 2024 (EOX, global)", 'kind': 'color', 'tiles': 'xyz',
          'url': "https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless-2024_3857/default/g/{z}/{y}/{x}.jpg",
          'max_zoom': 14, 'extent': (-180.0, -85.0, 180.0, 85.0), 'units': '',
@@ -190,6 +193,8 @@ def fetch_region(source, planet, extent, name, progress=lambda m: None, max_px=M
 
     if source.get('tiles') == 'copernicus30':
         return _fetch_copernicus(source, planet, (lon_min, lon_max, lat_min, lat_max), name, progress, max_px)
+    if source.get('tiles') == '3dep13':
+        return _fetch_3dep(source, planet, (lon_min, lon_max, lat_min, lat_max), name, progress, max_px)
     if source.get('tiles') == 'xyz':
         return _fetch_xyz(source, planet, (lon_min, lon_max, lat_min, lat_max), name, progress, max_px)
 
@@ -266,6 +271,59 @@ def _fetch_copernicus(source, planet, extent, name, progress, max_px):
                               init_dest_nodata=False, resampling=Resampling.average)
             except Exception as e:                            # ocean tiles do not exist (404)
                 progress(f"  (no tile - treated as sea level: {type(e).__name__})")
+    meta = {'planet': planet, 'kind': 'dem', 'units': 'm', 'source': source['source']}
+    return _write(name, dst, (lon_min, lat_min, lon_max, lat_max), meta, crs_epsg4326=True)
+
+
+# Rough boxes (lon0, lon1, lat0, lat1) with 10 m USGS elevation: lower 48 states, Alaska, Hawaii, Puerto Rico
+USA_BOXES = [(-125.0, -66.0, 24.0, 49.5), (-180.0, -129.0, 51.0, 72.0), (-161.0, -154.0, 18.5, 22.5),
+             (-68.0, -64.5, 17.5, 18.7)]
+
+
+def in_usa(extent):
+    """True if the centre of the area may have 10 m USGS elevation (Canada and Mexico near the border too)."""
+    lon, lat = (extent[0] + extent[1]) / 2.0, (extent[2] + extent[3]) / 2.0
+    return any(a <= lon <= b and c <= lat <= d for a, b, c, d in USA_BOXES)
+
+
+def tile_url_3dep(base, lat, lon):
+    """1x1 degree tile whose south-west corner is (lat, lon). USGS names tiles by the north-west corner."""
+    ns = f"{'n' if lat + 1 >= 0 else 's'}{abs(lat + 1):02d}"
+    ew = f"{'e' if lon >= 0 else 'w'}{abs(lon):03d}"
+    return f"{base}/{ns}{ew}/USGS_13_{ns}{ew}.tif"
+
+
+def _fetch_3dep(source, planet, extent, name, progress, max_px):
+    import rasterio
+    from rasterio.enums import Resampling
+    from rasterio.transform import from_bounds
+    from rasterio.warp import reproject
+
+    lon_min, lon_max, lat_min, lat_max = extent
+    tiles = [(la, lo) for la in range(int(math.floor(lat_min)), int(math.ceil(lat_max)))
+             for lo in range(int(math.floor(lon_min)), int(math.ceil(lon_max)))]
+    if len(tiles) > 9:
+        raise ValueError(f"That selection needs {len(tiles)} one-degree tiles - pick a smaller area "
+                         "(10 m data is meant for close-ups).")
+    res = max(1.0 / 10800.0, max(lon_max - lon_min, lat_max - lat_min) / max_px)
+    out_w = int(math.ceil((lon_max - lon_min) / res))
+    out_h = int(math.ceil((lat_max - lat_min) / res))
+    dst = np.full((out_h, out_w), np.nan, dtype=np.float32)
+    dst_transform = from_bounds(lon_min, lat_min, lon_max, lat_max, out_w, out_h)
+    with rasterio.Env(GDAL_DISABLE_READDIR_ON_OPEN='EMPTY_DIR', GDAL_HTTP_MAX_RETRY='3',
+                      CPL_VSIL_CURL_ALLOWED_EXTENSIONS='.tif'):
+        for i, (la, lo) in enumerate(tiles, 1):
+            url = tile_url_3dep(source['url'], la, lo)
+            progress(f"Tile {i}/{len(tiles)}: {os.path.basename(url)}")
+            try:
+                with rasterio.open("/vsicurl/" + url) as src:
+                    reproject(source=rasterio.band(src, 1), destination=dst, dst_transform=dst_transform,
+                              dst_crs='EPSG:4326', src_nodata=src.nodata, dst_nodata=np.nan,
+                              init_dest_nodata=False, resampling=Resampling.bilinear)
+            except Exception as e:                            # outside the USA tiles do not exist (404)
+                progress(f"  (no tile: {type(e).__name__})")
+    if np.isfinite(dst).mean() < 0.9:
+        raise IOError("There is no 10 m USGS elevation for (all of) this area.")
     meta = {'planet': planet, 'kind': 'dem', 'units': 'm', 'source': source['source']}
     return _write(name, dst, (lon_min, lat_min, lon_max, lat_max), meta, crs_epsg4326=True)
 
