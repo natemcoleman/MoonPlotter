@@ -157,7 +157,7 @@ plotter draws the outlines of 6 to 8 colors, and you paint them. Forest and bare
 shaded and a deep shade color; water and glaciers have their own. Contour lines carry the shape of the ground;
 on steep slopes some are left out so the paint shows. Slopes too steep for trees count as rock.
 
-<p align="center"><img src="images/watercolor_half_dome.jpg" width="50%" alt="Watercolor template of Half Dome with the painted preview, title and color palette"></p>
+<p align="center"><img src="images/watercolor_half_dome.jpg" width="50%" alt="Color reference for a Half Dome watercolor: the painted map with numbers and the color palette"></p>
 
 - **Outlines drawn with**: the tool for outlines, names and boxes, a pencil by default. Ticking the template also
   sets the contour pens to **Stabilo Brown**; pick another in **Contours** if you like. Unticking it brings your
@@ -171,10 +171,20 @@ on steep slopes some are left out so the paint shows. Slopes too steep for trees
 - **Names on the map**: every named peak, lake, river and glacier in the area. Untick one to leave it off, or tick
   one the app left out. **All**, **None** and **Automatic** (the app picks the main ones) set the whole list. A name
   marked **(no room)** would cover another one. Your choices are saved with the project.
-- **Number the areas** and **Color palette below the map**: a row of boxes to try each color in, with its number
-  and paints underneath. Sheets too small for the paint names get only the numbers; the paints are still listed
-  in the app. Areas too small for a number go without.
-- **Preview as painted**: shows the paint on screen. It is never plotted.
+- **Number the areas**: shows each area's color number in the preview and on the color reference. Areas too small
+  for a number go without.
+- **Preview as painted**: shows the paint on screen.
+
+Only the lines are plotted: contours, outlines, title, names and map furniture. The paint, the numbers and the color
+palette go on the **color reference**, a picture to paint from. **Export G-code** and **Save SVG** save it next to
+the exported files as `<name>_colors.png`, and **Save color reference…** makes one at any time.
+
+**To get the reference by email**, open **Tools › Email color references** once. Enter your address and an app
+password, then use **Send a test email** to check them. Gmail needs 2-Step Verification for this; app passwords are
+made at [myaccount.google.com/apppasswords](https://myaccount.google.com/apppasswords). From then on, each watercolor
+export emails the picture from your own account to yourself. The settings are saved as plain text in
+`.moonplotter/email.json` in your home folder, outside the project. If an email fails, the app says so and the
+picture is still on your disk.
 
 The first draw of a place downloads its elevation, land cover, and lakes, rivers and peaks, then keeps them. See
 [Data sources](data-sources.md#watercolor-templates). If OpenStreetMap doesn't answer, the map is drawn without

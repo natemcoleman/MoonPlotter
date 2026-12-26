@@ -703,7 +703,7 @@ def _watercolor_case(pw=190.0, ph=215.0, feats=True, **opts):
     contours = generate_contours(dem, ext, ext, _params(
         active_planet='Earth', interval_ft=200, index_interval=5, dem_multiplier=3.28084, dem_extent=ext,
         show_borders=False, paper_w_mm=pw, paper_h_mm=ph))
-    o = dict(pen='pencil', line_mm=0.5, colors=8, min_mm2=7.0, numbers=True, boxes=True, interval_ft=200)
+    o = dict(pen='pencil', line_mm=0.5, colors=8, min_mm2=7.0, numbers=True, interval_ft=200)
     o.update(opts)
     segs, info = WC.build(contours, dem, ext, cover, ext, f if feats else None, ext, pw, ph, o)
     return WC, segs, info, ext
@@ -724,11 +724,14 @@ def test_watercolor_template_layout():
             if s['layer'] != WC.LABEL_LAYER:                                             # the map stays in its frame
                 assert p[:, 0].min() > x0 - 0.2 and p[:, 0].max() < x1 + 0.2
                 assert p[:, 1].min() > y0 - 0.2 and p[:, 1].max() < y1 + 0.2
-        # one sample box per color on the map, below it, not overlapping
+        # palette: one box per color, on the strip below the sheet, so never among the strokes to plot
         assert [z for z, _ in info['samples']] == [z for z, _, _ in info['zones']]
         assert set(np.unique(info['lab'])) <= {z for z, _ in info['samples']}
         boxes = [b for _, b in info['samples']]
-        assert all(b[3] < y0 and b[1] > 0 and b[0] > 0 and b[2] < pw for b in boxes)
+        assert all(-info['palette_mm'] < b[1] and b[3] < 0 and b[0] > 0 and b[2] < pw for b in boxes)
+        pal = np.vstack(info['palette'])
+        assert pal[:, 0].min() > 0 and pal[:, 0].max() < pw
+        assert pal[:, 1].min() > -info['palette_mm'] and pal[:, 1].max() < 0
         assert info['title'] == 'Test Dome' and y1 < ph - 8.0                    # room for the title
         assert all(a[2] <= b[0] or b[2] <= a[0] or a[3] <= b[1] or b[3] <= a[1]
                    for i, a in enumerate(boxes) for b in boxes[i + 1:])
@@ -739,19 +742,16 @@ def test_watercolor_furniture_stays_off_the_painting():
                      details="EARTH  \u00b7  37.73\u00b0N 119.54\u00b0W  \u00b7  200 ft contours", pen='pencil', line_mm=0.5)
     for pw, ph in ((190.0, 215.0), (148.0, 100.0), (102.0, 152.0)):
         for graticule in ('Off', 'Edge ticks', 'Full lines'):
-            for kw in ({}, {'show_title': False, 'boxes': False}):
+            for kw in ({}, {'show_title': False}):
                 WC, segs, info, ext = _watercolor_case(pw, ph, furniture=dict(furniture, graticule=graticule), **kw)
                 x0, y0, x1, y1 = info['frame']
                 decor = [_to_mm(np.asarray(s['seg']), ext, pw, ph) for s in segs if s['layer'] == 'decor']
                 assert decor and {s['pen_id'] for s in segs if s['layer'] == 'decor'} == {'pencil'}
-                boxes = [b for _, b in info['samples']]
                 for p in decor:
                     assert p.min() >= 0 and p[:, 0].max() <= pw and p[:, 1].max() <= ph
                     if graticule != 'Full lines':
                         assert not ((p[:, 0] > x0 + 0.1) & (p[:, 0] < x1 - 0.1) & (p[:, 1] > y0 + 0.1)
                                     & (p[:, 1] < y1 - 0.1)).any()
-                    assert not any(p[:, 0].min() < b[2] and p[:, 0].max() > b[0] and p[:, 1].min() < b[3]
-                                   and p[:, 1].max() > b[1] for b in boxes if len(p) != 5)     # 5 = the frame
     # no furniture: nothing is reserved for it
     plain = _watercolor_case()[2]['frame']
     assert plain == _watercolor_case(furniture={'graticule': 'Off'})[2]['frame']
@@ -784,18 +784,82 @@ def test_watercolor_colors_and_detail():
     assert info['lab'][int(h * 0.45), int(w * 0.64)] != WC.WATER              # a cliff, whatever land cover says
     assert _watercolor_case(min_mm2=150.0)[2]['n_areas'] < info['n_areas']     # less detail
     assert len(_watercolor_case(colors=6)[2]['zones']) <= 6
-    WC, segs, info, _ = _watercolor_case(feats=False, boxes=False, numbers=False)     # OpenStreetMap not answering
-    assert not info['samples'] and not any(s['layer'] == WC.LABEL_LAYER for s in segs)
+    WC, segs, info, _ = _watercolor_case(feats=False, show_title=False)     # OpenStreetMap not answering
+    assert not any(s['layer'] == WC.LABEL_LAYER for s in segs)
 
 
 def test_watercolor_painted_preview():
     WC, _, info, _ = _watercolor_case()
-    im = WC.painted(info, {WC.WATER: ('ultramarine', None, 1.2)}, px_per_mm=3.0)
-    assert im.dtype == np.uint8 and im.shape == (645, 570, 3)
+    assert WC.painted(info, px_per_mm=3.0).shape == (645, 570, 3)                # the sheet as plotted
+    im = WC.painted(info, {WC.WATER: ('ultramarine', None, 1.2)}, px_per_mm=3.0, palette=True)
+    assert im.dtype == np.uint8 and im.shape == (round((215 + info['palette_mm']) * 3), 570, 3)
     assert (im[2, 2] == 255).all()                                            # the margin stays paper
     x0, y0, x1, y1 = dict(info['samples'])[WC.WATER]
     r, g, b = im[int((215 - (y0 + y1) / 2) * 3), int((x0 + x1) / 2 * 3)]
     assert b > g > r and r < 120                                              # the paint that was asked for
+
+
+def test_watercolor_numbers_are_not_plotted():
+    WC, segs, info, ext = _watercolor_case()
+    _, without, bare, _ = _watercolor_case(numbers=False)
+    assert info['numbers'] and info['number_spots'] and not bare['numbers']
+    # the same strokes either way: no digits among them and no gaps left behind for digits
+    assert len(segs) == len(without) and all(np.array_equal(a['seg'], b['seg']) for a, b in zip(segs, without))
+    back = WC.number_backing(WC.painted(info, px_per_mm=3.0), info)
+    x, y, r = info['number_spots'][0]
+    assert back[int((215 - y) * 3), int(x * 3), 3] == 255 and back[2, 2, 3] == 0
+
+
+def test_mailer():
+    import mailer
+    keep = mailer.SETTINGS_FILE, mailer.smtplib.SMTP_SSL
+    sent = []
+
+    class Server:
+        def __init__(self, host, port, **_):
+            sent.append((host, port))
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_):
+            return False
+
+        def login(self, user, password):
+            if password == 'wrong':
+                raise mailer.smtplib.SMTPAuthenticationError(535, b'no')
+            sent.append((user, password))
+
+        def send_message(self, msg):
+            sent.append(msg)
+    try:
+        with tempfile.TemporaryDirectory() as d:
+            mailer.SETTINGS_FILE = os.path.join(d, 'a', 'email.json')
+            mailer.smtplib.SMTP_SSL = Server
+            assert not mailer.ready(mailer.load_settings())                      # never set up
+            st = {'address': 'me@example.com', 'password': 'abcd efgh', 'server': 'smtp.example.com', 'on': True}
+            mailer.save_settings(st)
+            assert mailer.load_settings() == st and mailer.ready(st)
+            assert not mailer.ready(dict(st, on=False))
+            png = os.path.join(d, 'x_colors.png')
+            with open(png, 'wb') as f:
+                f.write(b'\x89PNG data')
+            mailer.send(st, "Two\nlines", "Hello", png)
+            assert sent[:2] == [('smtp.example.com', 465), ('me@example.com', 'abcdefgh')]
+            msg = sent[2]
+            assert msg['To'] == msg['From'] == 'me@example.com' and msg['Subject'] == 'Two lines'
+            att = list(msg.iter_attachments())
+            assert [a.get_filename() for a in att] == ['x_colors.png'] and att[0].get_content() == b'\x89PNG data'
+            try:
+                mailer.send(dict(st, password='wrong'), "s", "t")
+                assert False, "a refused password must be reported"
+            except IOError as e:
+                assert 'app password' in str(e) and 'wrong' not in str(e)
+            with open(mailer.SETTINGS_FILE, 'w') as f:
+                f.write('broken')
+            assert not mailer.ready(mailer.load_settings())
+    finally:
+        mailer.SETTINGS_FILE, mailer.smtplib.SMTP_SSL = keep
 
 
 def test_watercolor_paint_mixes():

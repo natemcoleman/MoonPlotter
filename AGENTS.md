@@ -7,7 +7,7 @@ are in [`docs/development.md`](docs/development.md). **Which file holds which fe
 [`docs/architecture.md`](docs/architecture.md). Where everything else lives is listed in section 2 under
 **Where state lives**; each fact is kept in one place only.
 
-Last updated: 26 December 2026 (watercolor furniture and names).
+Last updated: 26 December 2026 (watercolor color reference and email).
 
 ---
 
@@ -83,7 +83,7 @@ Repo: `github.com/natemcoleman/MoonPlotter`. Licence: MIT. Python 3.12 on Window
 - **Running:** open `MoonPlotter/main.py` in PyCharm and use **Run › Current File**. The window takes
   **30 to 45 s** to appear: importing `workers` → `contour_engine` loads geopandas and the Natural Earth
   borders.
-- **Tests:** run `python tests/test_engines.py` from `MoonPlotter/` (59 tests, all passing). They need the
+- **Tests:** run `python tests/test_engines.py` from `MoonPlotter/` (61 tests, all passing). They need the
   full stack (PyQt6, vpype, rasterio, shapely). Running from `tests/` creates
   a stray `tests/natural_earth/` folder (a known issue in `project_roadmap.md`); delete it, don't commit it.
 - **Line endings:** `.py` files use **CRLF**. Keep them CRLF when editing. Markdown docs are LF.
@@ -91,7 +91,7 @@ Repo: `github.com/natemcoleman/MoonPlotter`. Licence: MIT. Python 3.12 on Window
   `_something.py`) get staged automatically. Run `git rm --cached` and delete them before committing.
 - **Never commit:** `machine_settings.json`, `plotter_pens.json`, `favorites.json` or
   `recent_projects.json` (personal, already in `.gitignore`), or `*.tif`, `*.ovr`, `regions/`,
-  `natural_earth/` (data).
+  `natural_earth/` (data). Email settings live in `~/.moonplotter/email.json`, outside the repo: keep it so.
 - **Agent tooling seen so far:** the owner's files are reachable through a device bridge. Its Linux shell
   has **no network and no PyQt6/vpype/rasterio**, so app code can only be exercised on Windows, through
   PyCharm. The Linux shell has numpy and matplotlib but no shapely or scipy; it is fine for git, grep and
@@ -149,7 +149,7 @@ Key points:
 | `calib_dialog.py` | **Tools › Calibrate pen & knife heights** dialog. |
 | `dem_prep.py` | One-time `.ovr` overviews for the large global DEMs (**Tools › Speed up global elevation**). |
 | `city_roads.py` | **City road maps.** Nominatim boundary lookup, Overpass download in ~60 km² parts (resumable, split on failure), `cities/*.npz` cache (git-ignored), road classes, clip to boundary or rectangle, joining OSM pieces into long strokes, crowding check (pen-width raster + 3 mm window), title. No Qt. City mode in `main.py` is a paper mode (`mission_mode and city_mode`), like Image mode, so it doesn't use `RenderWorker`. City layers are in `FINE_LAYERS`, so vpype doesn't apply its 2 mm length filter, which would leave gaps between junctions. |
-| `watercolor.py` | **Watercolor template** (Color section, Earth close-ups). Runs in `RenderWorker` instead of the hatch layer; downloads 3DEP 10 m or Copernicus 30 m elevation, ESA WorldCover and OSM features on first draw. `build()` returns strokes plus `info` (`PlotterApp.wc_info`), which `painted()` turns into the preview. The paints are the owner's set (`PAINTS`), one mix per color (`MIXES`). Layers `wc_outlines` and `wc_labels` skip vpype's 2 mm filter. It draws its own map furniture in the margins (`_Furniture`), so `_build_decorations()` is skipped, and any furniture change re-renders. `PlotterApp.wc_labels` holds the names the user ticked or unticked; the rest are automatic. |
+| `watercolor.py` | **Watercolor template** (Color section, Earth close-ups). Runs in `RenderWorker` instead of the hatch layer; downloads 3DEP 10 m or Copernicus 30 m elevation, ESA WorldCover and OSM features on first draw. `build()` returns strokes plus `info` (`PlotterApp.wc_info`), which `painted()` turns into the preview. The paints are the owner's set (`PAINTS`), one mix per color (`MIXES`). Layers `wc_outlines` and `wc_labels` skip vpype's 2 mm filter. It draws its own map furniture in the margins (`_Furniture`), so `_build_decorations()` is skipped, and any furniture change re-renders. `PlotterApp.wc_labels` holds the names the user ticked or unticked; the rest are automatic. Exports hold only the lines: area numbers and the palette are in `info`, not in the segments, and appear only in the preview and on the color reference (`_save_reference_picture()`), saved next to each export and emailed by `mailer.py` if set up. |
 
 ---
 

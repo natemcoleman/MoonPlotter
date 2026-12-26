@@ -64,7 +64,7 @@ All application code is in `MoonPlotter/`. Data paths are relative to that folde
 | `ski.py` | Ski resorts (Overpass, mirror fallbacks, boundary filter) → run and lift segments; cached in `ski_resorts/*.json` |
 | `svg_import.py`, `image_trace.py` | Multi-layer SVG import; image tracing |
 | `city_roads.py` | **City road maps:** Nominatim boundary, Overpass download in ~60 km² parts (POST, retries, resumable, split on failure), `cities/*.npz` cache, road classes, clip to boundary or rectangle, two-pen split, joining OSM pieces into long strokes, crowding check, title |
-| `watercolor.py` | **Watercolor templates:** forest / rock × 3 light levels, water, glacier; areas merged to a smallest size, borders drawn once, contours thinned on cliffs, names, sample boxes, painted preview. Water comes from OpenStreetMap because land cover takes dark cliffs (Half Dome) for water |
+| `watercolor.py` | **Watercolor templates:** forest / rock × 3 light levels, water, glacier; areas merged to a smallest size, borders drawn once, contours thinned on cliffs, names, painted preview. Exports hold only the lines; numbers and palette go on a color reference picture, emailed by `mailer.py`. Water comes from OpenStreetMap because land cover takes dark cliffs (Half Dome) for water |
 | `missions.py`, `mission_plot.py`, `system_diagram.py` | JPL Horizons missions and charts; poster-style all-planets diagram |
 | `layer_cut.py` | **Layered cut-outs:** height bands → shapely polygons → clean-up → pen marks (next-layer outline and layer number) → packing on sheets (FFT raster, 45° rotations, nesting in holes) → knife paths |
 | `calibrate_z.py` | Pen-height and knife-depth test-ladder G-code, the result maths, reading a saved test file, the `config.py` lines |
