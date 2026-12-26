@@ -21,7 +21,7 @@ import urllib.parse
 import numpy as np
 from scipy import ndimage as nd
 
-from decorations import PaperFrame, vector_text, min_cap_for_pen
+from decorations import PaperFrame, TEXT_SCALES, vector_text, min_cap_for_pen, _nice, _scale_bar_for
 
 CACHE_DIR = "watercolor"
 WORLDCOVER_URL = ("https://esa-worldcover.s3.eu-central-1.amazonaws.com/v200/2021/map/"
@@ -340,18 +340,122 @@ def mix_text(mix):
     return " ".join(lines[:-1]) + ", " + lines[-1]
 
 
-def page_layout(pw, ph, mixes, line_mm=0.5, title=False):
+class _Furniture:
+    """Map furniture for the sheet. It stays off the painting: coordinates run around the outside of the frame,
+    and the details, north arrow and scale bar share a strip under the map.
+    opts: like decorations.build_decorations, plus 'details' (text)."""
+
+    def __init__(self, opts, k):
+        o = self.o = opts or {}
+        self.k, self.line_mm = k, float(o.get('line_mm', 0.5))
+        self.cap = max(min_cap_for_pen(self.line_mm) * 0.8, 1.7 * k * TEXT_SCALES.get(o.get('text_size', 'Medium'), 1.0))
+        self.grid = o.get('graticule', 'Off')
+        self.rim = 1.2 * k if o.get('frame') or self.grid != 'Off' else 0.0       # frame to second line / tick ends
+        self.above = self.rim + (0.7 + self.cap if self.grid != 'Off' else 0.0)   # room needed over the frame
+        tall = max((1.3 * self.cap + 1.4 + self.cap) if o.get('scale_bar') else 0.0,
+                   max(5.5 * k, 2.2 * self.cap) if o.get('north_arrow') else 0.0)
+        self.height = max(tall, self.cap if o.get('details') else 0.0)
+        self.strip = self.rim + (1.5 * k + self.height if self.height else 0.0)   # room needed under the frame
+
+    def draw(self, frame, extent, pw, ph, clear):
+        x0, y0, x1, y1 = frame
+        o, k, cap, out = self.o, self.k, self.cap, []
+        fr = PaperFrame(extent, pw, ph, False, 'Earth')
+        if o.get('frame'):
+            r = self.rim
+            out.append(np.array([[x0 - r, y0 - r], [x1 + r, y0 - r], [x1 + r, y1 + r], [x0 - r, y1 + r],
+                                 [x0 - r, y0 - r]]))
+        if self.grid != 'Off':
+            out += self._coordinates(frame, extent, pw, ph, clear)
+        if not self.height:
+            return out
+        top = y0 - self.rim - 1.5 * k
+        mid, right = top - self.height / 2.0, x1
+        if o.get('scale_bar'):
+            units = {'Kilometres': ['km'], 'Miles + km': ['km', 'mi']}.get(o.get('scale_units'), ['mi'])
+            for unit in units:
+                length, text = _scale_bar_for(unit, fr.km_per_mm(), (x1 - x0) * 0.2)
+                w = max(length, vector_text(text, 0, 0, cap)[1][2])
+                a, b, h = right - (w + length) / 2.0, right - (w - length) / 2.0, 0.65 * cap
+                y = mid + (2.0 * cap + 1.4) / 2.0 - h
+                out += [np.array([[a, y + h], [a, y], [b, y], [b, y + h]]),
+                        np.array([[(a + b) / 2.0, y], [(a + b) / 2.0, y + 0.6 * h]])]
+                out += vector_text(text, (a + b) / 2.0, y - 1.0 - cap, cap, anchor='center')[0]
+                right -= w + 5.0 * k
+        if o.get('north_arrow'):
+            h = max(5.5 * k, 2.2 * cap)
+            t, b = vector_text("N", 0, 0, cap)
+            cx = right - (b[2] - b[0]) - 0.8 * k - 0.3 * h
+            foot = mid - h / 2.0
+            out.append(np.array([[cx, foot + h], [cx - 0.3 * h, foot], [cx, foot + 0.28 * h], [cx + 0.3 * h, foot],
+                                 [cx, foot + h], [cx, foot + 0.28 * h]]))
+            out += vector_text("N", cx + 0.3 * h + 0.8 * k, mid - cap / 2.0, cap)[0]
+            right = cx - 0.3 * h - 4.0 * k
+        if o.get('details'):
+            text, room = o['details'], right - x0
+            size = cap
+            width = vector_text(text, 0, 0, size)[1][2]
+            if width > room:                             # narrow sheet: smaller letters, then fewer details
+                size = max(min_cap_for_pen(self.line_mm) * 0.8, cap * room / width)
+                parts = text.split("  \u00b7  ")
+                while len(parts) > 1 and vector_text("  \u00b7  ".join(parts), 0, 0, size)[1][2] > room:
+                    parts.pop(0)
+                text = "  \u00b7  ".join(parts)
+            out += vector_text(text, x0, mid - size / 2.0, size)[0]
+        return out
+
+    def _coordinates(self, frame, extent, pw, ph, clear):
+        x0, y0, x1, y1 = frame
+        cap, r, out = self.cap, self.rim, []
+        dlon, dlat = (extent[1] - extent[0]) / pw, (extent[3] - extent[2]) / ph
+        step = _nice(max((x1 - x0) * dlon, (y1 - y0) * dlat) / 4.0, steps=(1, 2, 2.5, 5))
+        digits = max(0, int(np.ceil(-np.log10(step) - 1e-9)) + (1 if f"{step:.6g}".rstrip('0').endswith('25') else 0))
+
+        def ticks(lo, hi):
+            return np.arange(np.ceil(lo / step - 1e-9), np.floor(hi / step + 1e-9) + 0.5) * step
+
+        def inner(a, b):
+            return _pieces(np.array([a, b]), clear, None, 1.0) if self.grid == 'Full lines' else []
+        last = -1e9
+        for lon in ticks(extent[0] + x0 * dlon, extent[0] + x1 * dlon):
+            x = (lon - extent[0]) / dlon
+            out += [np.array([[x, y1], [x, y1 + r]]), np.array([[x, y0], [x, y0 - r]])] + inner([x, y0], [x, y1])
+            t, b = vector_text(f"{abs(lon):.{digits}f}\u00b0{'E' if lon >= 0 else 'W'}", x, y1 + r + 0.7, cap,
+                               anchor='center')
+            if b[0] > last + 1.5 and b[0] > 0.5 and b[2] < pw - 0.5:
+                out += t
+                last = b[2]
+        last = -1e9
+        for lat in ticks(extent[2] + y0 * dlat, extent[2] + y1 * dlat):
+            y = (lat - extent[2]) / dlat
+            out += [np.array([[x0, y], [x0 - r, y]]), np.array([[x1, y], [x1 + r, y]])] + inner([x0, y], [x1, y])
+            t, b = vector_text(f"{abs(lat):.{digits}f}\u00b0{'N' if lat >= 0 else 'S'}", 0, 0, cap, anchor='center')
+            half = (b[2] - b[0]) / 2.0
+            if y - half > last + 1.5 and y - half > 0.5 and y + half < ph - 0.5:       # reads upward, beside the map
+                out += [np.column_stack([x0 - r - 0.7 - p[:, 1], y + p[:, 0]]) for p in t]
+                last = y + half
+        return out
+
+
+def sheet_scale(pw, ph):
+    return float(np.clip(min(pw, ph) / 190.0, 0.62, 1.4))
+
+
+def page_layout(pw, ph, mixes, line_mm=0.5, title=False, above=0.0, below=0.0):
     """Laid out like a page of a watercolor book: title, map, then a row of palette boxes with the paints
     under them. mixes: one per box ([] = no palette). Small sheets get the numbers without the paint names.
+    above, below: mm to leave free around the frame for map furniture.
     Returns {'frame': (x0, y0, x1, y1), 'boxes': [(x, y, w, h)], 'recipes': bool, 'heading': y, 'title': y, 'k'}."""
-    k = float(np.clip(min(pw, ph) / 190.0, 0.62, 1.4))
+    k = sheet_scale(pw, ph)
     m = max(3.0, 8.0 * k)
     small, big, _, _ = caps(line_mm, k)
     top = ph - m
     title_y = top - title_cap(line_mm, k)
     if title:
-        top = title_y - 4.0 * k
-    out = {'frame': (m, m, pw - m, top), 'boxes': [], 'recipes': False, 'heading': None,
+        top = title_y - max(4.0 * k, above + 2.0 * k)
+    else:
+        top = min(top, ph - 1.5 - above)
+    out = {'frame': (m, m + below, pw - m, top), 'boxes': [], 'recipes': False, 'heading': None,
            'title': title_y if title else None, 'k': k}
     n = len(mixes)
     if not n:
@@ -373,7 +477,7 @@ def page_layout(pw, ph, mixes, line_mm=0.5, title=False):
         out['boxes'].append((cx - size / 2.0, y - i // cols * cell_h - size, size, size))
     out['recipes'] = recipes
     out['heading'] = y + 2.5 * k
-    out['frame'] = (m, y + 2.5 * k + small + 3.0 * k, pw - m, top)
+    out['frame'] = (m, y + 2.5 * k + small + 3.0 * k + below, pw - m, top)
     return out
 
 
@@ -582,40 +686,56 @@ def _box(b, pad):
     return box(b[0] - pad, b[1] - pad, b[2] + pad, b[3] + pad)
 
 
-def place_labels(grid, areas, feats, line_mm, k, max_peaks=8, max_waters=6):
-    """Named peaks (triangle, name, feet) and lakes / rivers. Returns (strokes, shapely shapes to keep clear)."""
-    from shapely.geometry import Point, LineString, box
+def place_labels(grid, areas, feats, line_mm, k, choices=None, max_peaks=8, max_waters=6):
+    """Named peaks (triangle, name, feet) and lakes, rivers and glaciers.
+    choices: {key: True / False} set by the user; a name without a choice is placed if it is important enough and
+    there is room. Returns (strokes, shapely shapes to keep clear, names), names being every name on the map as
+    {'key', 'name', 'kind', 'feet', 'placed'}, most important first."""
+    from shapely.geometry import Point, LineString, Polygon, box
     from shapely.ops import linemerge, unary_union
-    strokes, keep = [], []
-    inside = box(*grid.frame).buffer(-1.0)
+    choices = choices or {}
+    strokes, keep, names = [], [], []
+    frame = box(*grid.frame)
+    inside = frame.buffer(-1.0)
     _, _, cap, small = caps(line_mm, k)
 
     def free(shapes):
         return all(inside.contains(s) and all(not s.intersects(t) for t in keep) for s in shapes)
 
+    def chosen_first(entries):
+        """The user's own picks get their place before the automatic ones."""
+        return sorted(entries, key=lambda e: choices.get(e['key']) is not True)
+
     # peaks: well-known ones first, then by height
-    peaks = []
-    r = max(2, int(round(60.0 / grid.mpp)))
+    peaks, r = {}, max(2, int(round(60.0 / grid.mpp)))
     for p in feats['peaks']:
         x, y = grid.to_mm([[p['lon'], p['lat']]])[0]
-        if not inside.contains(Point(x, y)):
+        if not p['name'] or not inside.contains(Point(x, y)):
             continue
         i, j = grid.index([x, y])
-        top = float(areas['dem'][max(0, i[0] - r):i[0] + r + 1, max(0, j[0] - r):j[0] + r + 1].max())
-        peaks.append((not p['known'], -(p['ele_m'] or top), p['name'], x, y))
+        top = p['ele_m'] or float(areas['dem'][max(0, i[0] - r):i[0] + r + 1, max(0, j[0] - r):j[0] + r + 1].max())
+        e = {'key': 'peak:' + p['name'], 'name': p['name'], 'kind': 'peak', 'feet': int(round(top * 3.28084)),
+             'placed': False, 'at': (x, y), 'rank': (not p['known'], -top)}
+        if e['key'] not in peaks or e['rank'] < peaks[e['key']]['rank']:
+            peaks[e['key']] = e
+    peaks = sorted(peaks.values(), key=lambda e: e['rank'])
+    names += peaks
     spots = []
-    for _, neg, name, x, y in sorted(peaks):
-        if len(spots) >= max_peaks or any(np.hypot(x - u, y - v) < 14.0 * k for u, v in spots):
+    for e in chosen_first(peaks):
+        want, (x, y) = choices.get(e['key']), e['at']
+        if want is False or (want is None and (len(spots) >= max_peaks or any(
+                np.hypot(x - u, y - v) < 14.0 * k for u, v in spots))):
             continue
         dot = Point(x, y).buffer(1.6 * k + 0.2)
-        sides = [(-1, 'right'), (1, 'left')]
         ahead = [np.count_nonzero(areas['lab'][grid.index([[x + s * u * k, y] for u in range(2, 24)])] == WATER)
-                 for s, _ in sides]
+                 for s in (-1, 1)]
+        beside = [(x - 2.3 * k, y + 0.3, 'right'), (x + 2.3 * k, y + 0.3, 'left')]
         if ahead[0] > ahead[1]:                          # keep the name off a river if the other side is clear
-            sides.reverse()
-        for side, anchor in sides:
-            t1, b1 = vector_text(name, x + side * 2.3 * k, y + 0.3, cap, anchor=anchor)
-            t2, b2 = vector_text(f"{-neg * 3.28084:.0f}", x + side * 2.3 * k, y - small - 0.8, small, anchor=anchor)
+            beside.reverse()
+        above, below = (x, y + 2.6 * k + small + 0.8, 'center'), (x, y - 2.2 * k - cap, 'center')
+        for tx, ty, anchor in beside + ([above, below] if want else []):
+            t1, b1 = vector_text(e['name'], tx, ty, cap, anchor=anchor)
+            t2, b2 = vector_text(str(e['feet']), tx, ty - small - 1.1, small, anchor=anchor)
             if b1 is None or b2 is None:
                 break
             shapes = [box(min(b1[0], b2[0]) - 0.5, b2[1] - 0.5, max(b1[2], b2[2]) + 0.5, b1[3] + 0.5), dot]
@@ -624,42 +744,57 @@ def place_labels(grid, areas, feats, line_mm, k, max_peaks=8, max_waters=6):
                 strokes += t1 + t2 + [tri]
                 keep += shapes
                 spots.append((x, y))
+                e['placed'] = True
                 break
 
     # lakes and glaciers by size, rivers by length
-    wants = []
-    for a in feats['water'] + feats['glacier']:
-        if a['name']:
-            from shapely.geometry import Polygon
-            g = unary_union([Polygon(grid.to_mm(q)).buffer(0) for q in a['rings']]).intersection(box(*grid.frame))
-            if g.area > 5.0:
-                wants.append((g.area ** 0.5 * 2.0, a['name'], g.representative_point(), True))
+    waters = {}
+
+    def offer(name, kind, size, spot, big):
+        e = {'key': f"water:{name}", 'name': name, 'kind': kind, 'feet': None, 'placed': False,
+             'rank': -size, 'at': spot, 'big': big}
+        if e['key'] not in waters or e['rank'] < waters[e['key']]['rank']:
+            waters[e['key']] = e
+
+    for kind, group in (('lake', feats['water']), ('glacier', feats['glacier'])):
+        for a in group:
+            if a['name']:
+                g = unary_union([Polygon(grid.to_mm(q)).buffer(0) for q in a['rings']]).intersection(frame)
+                if g.area > 0.5:
+                    offer(a['name'], kind, g.area ** 0.5 * 2.0, g.representative_point(), g.area > 5.0)
     named = {}
     for v in feats['rivers']:
         if v['name']:
             named.setdefault(v['name'], []).append(LineString(grid.to_mm(v['line'])))
     for name, ls in named.items():
-        g = unary_union(ls).intersection(box(*grid.frame))
+        g = unary_union(ls).intersection(frame)
         g = linemerge(g) if g.geom_type == 'MultiLineString' else g
-        if g.length > 25.0:
-            line = max(getattr(g, 'geoms', [g]), key=lambda q: q.length)
-            wants.append((g.length * 0.4, name, line, False))
-    done = set()
-    for _, name, g, area in sorted(wants, key=lambda q: -q[0]):
-        if len(done) >= max_waters:
-            break
-        if name in done:
+        if g.length > 5.0:
+            lines = [q for q in getattr(g, 'geoms', [g]) if q.geom_type == 'LineString']
+            if lines:
+                offer(name, 'river', g.length * 0.4, max(lines, key=lambda q: q.length), g.length > 25.0)
+    waters = sorted(waters.values(), key=lambda e: e['rank'])
+    names += waters
+    done = 0
+    for e in chosen_first(waters):
+        want, g = choices.get(e['key']), e['at']
+        if want is False or (want is None and (done >= max_waters or not e['big'])):
             continue
-        pts = [g] if area else [g.interpolate(f, normalized=True) for f in (0.5, 0.35, 0.65, 0.2, 0.8)]
-        for p, dy in [(p, dy) for p in pts for dy in ((-0.5 * small, 3.0, -3.0 - small) if area
-                                                      else (1.8, -1.8 - small))]:
-            t, b = vector_text(name, p.x, p.y + dy, small, anchor='center')
+        if g.geom_type == 'Point':
+            pts, shifts = [g], (-0.5 * small, 3.0, -3.0 - small) + ((6.0, -6.0 - small) if want else ())
+        else:
+            pts = [g.interpolate(f, normalized=True)
+                   for f in (0.5, 0.35, 0.65, 0.2, 0.8) + ((0.1, 0.9, 0.28, 0.42, 0.58, 0.72) if want else ())]
+            shifts = (1.8, -1.8 - small)
+        for p, dy in [(p, dy) for p in pts for dy in shifts]:
+            t, b = vector_text(e['name'], p.x, p.y + dy, small, anchor='center')
             if b and free([_box(b, 0.5)]):
                 strokes += t
                 keep.append(_box(b, 0.5))
-                done.add(name)
+                e['placed'] = True
+                done += 1
                 break
-    return strokes, keep
+    return strokes, keep, [{q: e[q] for q in ('key', 'name', 'kind', 'feet', 'placed')} for e in names]
 
 
 def number_areas(grid, lab, keep, zones, line_mm, k):
@@ -744,7 +879,8 @@ def trim_segments(segments, grid, areas, clear, interval_ft):
 # ---------------------------------------------------------------------------------------------
 def build(segments, dem_m, dem_extent, cover, cover_extent, feats, extent, pw, ph, opts):
     """opts: pen, line_mm, colors (6-8), min_mm2, numbers, boxes, mixes {zone: mix}, show_title, title
-    ('' = automatic), interval_ft.
+    ('' = automatic), interval_ft, labels {name key: True / False} (see place_labels), furniture (see _Furniture,
+    plus its 'pen').
     segments: the strokes drawn so far (contours...). feats None = OpenStreetMap was unavailable.
     Returns (all segments, info); info feeds the painted preview."""
     from shapely.geometry import LineString
@@ -755,8 +891,11 @@ def build(segments, dem_m, dem_extent, cover, cover_extent, feats, extent, pw, p
     title = (opts.get('title') or auto_title(feats, extent)) if opts.get('show_title', True) else ""
     title = title[:1].upper() + title[1:]                 # sentence case; names keep their own capitals
 
+    furniture = _Furniture(opts.get('furniture'), sheet_scale(pw, ph))
+
     def layout(zones):
-        return page_layout(pw, ph, [mixes[z] for z in zones] if boxes else [], line_mm, bool(title))
+        return page_layout(pw, ph, [mixes[z] for z in zones] if boxes else [], line_mm, bool(title),
+                           furniture.above, furniture.strip)
     # The number of rows of boxes sets the frame, and the frame sets which colors occur: start with all of them.
     page = layout(ZONES)
     for _ in range(2):
@@ -773,7 +912,8 @@ def build(segments, dem_m, dem_extent, cover, cover_extent, feats, extent, pw, p
     grid_frame = grid.frame
     number = {z: i for i, z in enumerate(used, 1)}
 
-    label_strokes, keep = place_labels(grid, areas, feats, line_mm, k) if feats else ([], [])
+    label_strokes, keep, names = place_labels(grid, areas, feats, line_mm, k, opts.get('labels')) if feats \
+        else ([], [], [])
     if opts.get('numbers', True):
         s, c = number_areas(grid, lab, keep, number, line_mm, k)
         label_strokes += s
@@ -814,12 +954,14 @@ def build(segments, dem_m, dem_extent, cover, cover_extent, feats, extent, pw, p
 
     fr = PaperFrame(extent, pw, ph, False, 'Earth')
     out = trim_segments(segments, grid, areas, clear, float(opts['interval_ft']))
-    for layer, group in ((OUTLINE_LAYER, lines), (LABEL_LAYER, label_strokes)):
-        out += [{'type': 'border', 'layer': layer, 'seg': fr.to_data(p), 'level': 0, 'pen_id': opts['pen']}
+    extras = furniture.draw(grid_frame, extent, pw, ph, clear)
+    for layer, group, pen in ((OUTLINE_LAYER, lines, opts['pen']), (LABEL_LAYER, label_strokes, opts['pen']),
+                              ('decor', extras, furniture.o.get('pen', opts['pen']))):
+        out += [{'type': 'border', 'layer': layer, 'seg': fr.to_data(p), 'level': 0, 'pen_id': pen}
                 for p in group if len(p) >= 2]
     n_areas = sum(nd.label(lab == z)[1] for z in used)
     info = {'lab': lab.astype(np.uint8), 'hs': areas['hs'].astype(np.float32), 'frame': grid_frame, 'samples': samples,
-            'title': title, 'streams': streams, 'extent': list(extent), 'pw': pw, 'ph': ph, 'n_areas': n_areas,
+            'title': title, 'names': names, 'streams': streams, 'extent': list(extent), 'pw': pw, 'ph': ph, 'n_areas': n_areas,
             'zones': [(z, number[z], zone_name(z, areas)) for z in used]}
     return out, info
 

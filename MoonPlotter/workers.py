@@ -354,6 +354,9 @@ class RenderWorker(QThread):
         cover, cover_extent = watercolor.land_cover(extent, self.progress.emit)
         self.progress.emit("Working out the areas to paint...")
         opts = dict(wc, interval_ft=self.params['interval_ft'])
+        # the interval may only have been picked just now
+        opts['furniture'] = dict(wc['furniture'], details=wc['furniture']['details'].format(
+            interval=f"{opts['interval_ft']:,}"))
         return watercolor.build(segments, dem * mult * 0.3048, dext, cover, cover_extent, feats, extent,
                                 float(self.params.get('paper_w_mm', 100.0)),
                                 float(self.params.get('paper_h_mm', 100.0)), opts)

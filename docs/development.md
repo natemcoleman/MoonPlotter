@@ -78,7 +78,8 @@ Two layer groups get special treatment in `main.py`:
 3. optionally read the colour window, then fill,
 4. return segments to `on_render_success()`.
 
-Map furniture is then added by `decorations.build_decorations()`. The preview is drawn by
+Map furniture is then added by `decorations.build_decorations()` (watercolor templates draw their own, in
+`watercolor._Furniture`). The preview is drawn by
 `render_canvas()`, or by `_refresh_ink_sim()` when a fill is visible.
 
 **Export**: `export_action()` → `ExportDialog` → for each pen:

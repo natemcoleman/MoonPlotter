@@ -168,6 +168,9 @@ on steep slopes some are left out so the paint shows. Slopes too steep for trees
   paints; the preview and the names on the sheet change with it.
 - **Smallest area to paint**: smaller areas join their neighbours. Slide right for an easier painting.
 - **Title above the map**: type one, or leave it empty for the name of the main summit.
+- **Names on the map**: every named peak, lake, river and glacier in the area. Untick one to leave it off, or tick
+  one the app left out. **All**, **None** and **Automatic** (the app picks the main ones) set the whole list. A name
+  marked **(no room)** would cover another one. Your choices are saved with the project.
 - **Number the areas** and **Color palette below the map**: a row of boxes to try each color in, with its number
   and paints underneath. Sheets too small for the paint names get only the numbers; the paints are still listed
   in the app. Areas too small for a number go without.
@@ -217,6 +220,11 @@ All lettering uses single-stroke (Hershey) fonts, so it plots cleanly with a pen
   go below what the chosen pen can write legibly.
 
 Map lines are blanked behind the title, scale bar and labels.
+
+On a [watercolor template](#watercolor-template) the furniture stays off the painting and is drawn with the
+template's own pencil, whatever pen or colourway is set. The details, north arrow and scale bar go under the map,
+and coordinates run around the outside. **Neat-line frame** adds a second line around the map. The title is set
+in the **Color** section.
 
 ## The preview, layers and editing tools
 
