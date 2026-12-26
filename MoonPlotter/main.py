@@ -1611,6 +1611,7 @@ class PlotterApp(QMainWindow):
     # --- WATERCOLOR TEMPLATE (Color section; the engine is watercolor.py) ---
     def _build_watercolor_controls(self):
         self.wc_info = None                   # last template: areas, frame, sample boxes (see watercolor.build)
+        self.wc_labels = {}                   # name key -> shown or not, once the user has picked (else automatic)
         self.wc_mixes = {}                    # zone -> (paint, second paint or None, strength) chosen by the user
         self._wc_pens_before = None           # contour pens to go back to when the template is switched off
         self._wc_section_was_on = True        # Color section state to go back to, likewise
@@ -1658,6 +1659,27 @@ class PlotterApp(QMainWindow):
         self.txt_wc_title.setPlaceholderText("Automatic: the main summit")
         self.txt_wc_title.textChanged.connect(lambda _: None if self._loading else self.recalc_timer.start(600))
         self.chk_wc_title.toggled.connect(self.txt_wc_title.setVisible)
+        self.list_wc_labels = QListWidget()
+        self.list_wc_labels.setObjectName("inkList")
+        self.list_wc_labels.setFixedHeight(170)
+        self.list_wc_labels.itemChanged.connect(lambda _: self._on_wc_labels_changed())
+        names = QWidget()
+        nv = QVBoxLayout(names)
+        nv.setContentsMargins(0, 0, 0, 0)
+        nv.setSpacing(4)
+        nv.addWidget(self.list_wc_labels)
+        nrow = QHBoxLayout()
+        for text, tip, slot in (("All", "Every name that fits", lambda: self._set_wc_labels(True)),
+                                ("None", "No names on the map", lambda: self._set_wc_labels(False)),
+                                ("Automatic", "Let the app pick the main ones", lambda: self._set_wc_labels(None))):
+            b = QPushButton(text)
+            b.setObjectName("ghost")
+            b.setToolTip(tip)
+            b.clicked.connect(lambda _, s=slot: s())
+            nrow.addWidget(b)
+        nrow.addStretch()
+        nv.addLayout(nrow)
+        self.field_wc_labels = self._field("Names on the map", names, "Untick a name to leave it off.")
         self.chk_wc_numbers = QCheckBox("Number the areas")
         self.chk_wc_boxes = QCheckBox("Color palette below the map")
         self.chk_wc_preview = QCheckBox("Preview as painted")
@@ -1667,8 +1689,10 @@ class PlotterApp(QMainWindow):
             v.addWidget(c)
             if c is self.chk_wc_title:
                 v.addWidget(self.txt_wc_title)
+                v.addWidget(self.field_wc_labels)
         self.sec_fill.add(self.widget_wc)
         self._fill_wc_colors()
+        self._fill_wc_labels()
 
         self.chk_wc.toggled.connect(self._on_watercolor_toggled)
         self.combo_wc_pen.currentIndexChanged.connect(lambda _: self.recalc_timer.start(150))
@@ -1676,6 +1700,10 @@ class PlotterApp(QMainWindow):
         self.chk_wc_numbers.toggled.connect(self.trigger_recalc)
         self.chk_wc_boxes.toggled.connect(self.trigger_recalc)
         self.chk_wc_preview.toggled.connect(lambda _: None if self._loading else self.render_canvas())
+
+    def _wc_shown(self):
+        """True if the sheet in the preview is a watercolor template."""
+        return bool(self.wc_info) and not self.mission_mode and not self.calibration_mode
 
     def watercolor_on(self):
         return (self.chk_wc.isChecked() and self.sec_fill.is_enabled() and self.active_planet == 'Earth'
@@ -1687,7 +1715,10 @@ class PlotterApp(QMainWindow):
         return {'pen': pen, 'line_mm': self._pen_line_mm(pen), 'colors': self.slider_wc_colors.value(),
                 'min_mm2': self.slider_wc_min.value(), 'numbers': self.chk_wc_numbers.isChecked(),
                 'boxes': self.chk_wc_boxes.isChecked(), 'mixes': dict(self.wc_mixes),
-                'show_title': self.chk_wc_title.isChecked(), 'title': self.txt_wc_title.text().strip()}
+                'show_title': self.chk_wc_title.isChecked(), 'title': self.txt_wc_title.text().strip(),
+                'labels': dict(self.wc_labels), 'furniture': dict(
+                    self.deco_options(), pen=pen, line_mm=self._pen_line_mm(pen),
+                    details=self._subtitle(True) if self.chk_deco_title.isChecked() else "")}
 
     def _on_watercolor_toggled(self, on):
         """The template needs its section and the contours on, and contours in a fine brown pen look like the
@@ -1714,6 +1745,45 @@ class PlotterApp(QMainWindow):
                 self.interval_auto_done = False          # a template wants more contour lines than a plain map
         self.on_layers_changed()
 
+    def _fill_wc_labels(self):
+        """Lists every name on this map. A tick means that it is wanted; one that found no room says so."""
+        names = self.wc_info['names'] if self.wc_info else []
+        self.list_wc_labels.blockSignals(True)
+        self.list_wc_labels.clear()
+        for n in names:
+            on = self.wc_labels.get(n['key'], n['placed'])
+            text = f"{n['name']}  \u00b7 {n['kind']}" + (f" {n['feet']:,} ft" if n['feet'] else "")
+            it = QListWidgetItem(text + ("  (no room)" if on and not n['placed'] else ""))
+            it.setToolTip(it.text())
+            it.setData(Qt.ItemDataRole.UserRole, n['key'])
+            it.setFlags(it.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+            it.setCheckState(Qt.CheckState.Checked if on else Qt.CheckState.Unchecked)
+            self.list_wc_labels.addItem(it)
+        if not names:
+            it = QListWidgetItem("Draw a map to list its names")
+            it.setFlags(Qt.ItemFlag.NoItemFlags)
+            self.list_wc_labels.addItem(it)
+        self.list_wc_labels.blockSignals(False)
+
+    def _on_wc_labels_changed(self):
+        # The first click fixes every name in the list, so that no other name moves in for one that was unticked.
+        for i in range(self.list_wc_labels.count()):
+            it = self.list_wc_labels.item(i)
+            if it.data(Qt.ItemDataRole.UserRole):
+                self.wc_labels[it.data(Qt.ItemDataRole.UserRole)] = it.checkState() == Qt.CheckState.Checked
+        self.recalc_timer.start(500)
+
+    def _set_wc_labels(self, on):
+        """on: True = all names, False = none, None = back to automatic."""
+        if self.wc_info:
+            for n in self.wc_info['names']:
+                if on is None:
+                    self.wc_labels.pop(n['key'], None)
+                else:
+                    self.wc_labels[n['key']] = on
+            self._fill_wc_labels()
+            self.recalc_timer.start(150)
+
     def _fill_wc_colors(self):
         """Lists the colors: all of them before the first draw, then those this map uses, numbered as on paper."""
         zones = self.wc_info['zones'] if self.wc_info else [(z, i, WC.ZONES[z]) for i, z in enumerate(WC.ZONES, 1)]
@@ -1734,7 +1804,7 @@ class PlotterApp(QMainWindow):
             self.trigger_recalc()                        # the paint names are lettered on the sheet
 
     def _draw_wc_preview(self):
-        if self.wc_info and self.chk_wc_preview.isChecked() and not self.mission_mode and not self.calibration_mode:
+        if self._wc_shown() and self.chk_wc_preview.isChecked():
             self.ax_prev.imshow(WC.painted(self.wc_info, self.wc_mixes, self.current_paper_color()),
                                 extent=self.wc_info['extent'], origin='upper', aspect='auto',
                                 interpolation='bilinear', zorder=1)
@@ -1776,6 +1846,10 @@ class PlotterApp(QMainWindow):
         self.lbl_wc_hint.setVisible(is_earth)
         hatch = not (is_earth and self.chk_wc.isChecked())
         self.widget_wc.setVisible(not hatch)
+        # its title is set in the Color section; the furniture has a strip under the map instead of a title block
+        self.chk_deco_title.setText("Title block" if hatch else "Details under the map")
+        self.txt_title.setVisible(hatch)
+        self.combo_deco_pen.parentWidget().setVisible(hatch)      # drawn with the template's own pencil
         for w in (self.lbl_hatch, self.widget_hatch_opts, self.widget_tone):
             w.setVisible(hatch)
         self.lbl_source.setVisible(hatch and not is_hachure)
@@ -2872,6 +2946,7 @@ class PlotterApp(QMainWindow):
         if self.wc_info:
             reg_note += f" {self.wc_info['n_areas']} areas to paint in {len(self.wc_info['zones'])} colors."
             self._fill_wc_colors()
+            self._fill_wc_labels()
             self._refresh_regions_on_map()
         reg_note += "".join(" " + n for n in result.get('notes', []))
         self._finish_render((f"Render complete ({n:,} strokes)." + reg_note) if n else
@@ -4532,16 +4607,8 @@ class PlotterApp(QMainWindow):
             float(np.clip(min(self.pw, self.ph) / 100.0, 1.0, 2.0)) ** 0.5
         return max(min_cap_for_pen(self._pen_line_mm('red_038')), LABEL_CAP_MM * k)
 
-    def _deco_area(self):
-        """Part of the sheet the map furniture belongs to: (extent, width mm, height mm). In a watercolor
-        template that is the map frame, so the title and scale stay off the sample boxes."""
-        if not self.wc_info or self.mission_mode:
-            return self.current_view_extent, self.pw, self.ph
-        x0, y0, x1, y1 = self.wc_info['frame']
-        c = self._paper_frame().to_data(np.array([[x0, y0], [x1, y1]]))
-        return [c[0, 0], c[1, 0], c[0, 1], c[1, 1]], x1 - x0, y1 - y0
-
-    def _subtitle(self):
+    def _subtitle(self, contours=None):
+        """contours: whether the map has contour lines (None = look at what is drawn)."""
         e = self.current_view_extent
         if not e:
             return ""
@@ -4553,16 +4620,16 @@ class PlotterApp(QMainWindow):
         if self.chk_sub_coords.isChecked():
             parts.append(f"{abs(lat):.2f}°{'N' if lat >= 0 else 'S'} {abs(lon):.2f}°{'E' if lon >= 0 else 'W'}")
         if self.chk_sub_interval.isChecked() and self.sec_contours.is_enabled() and \
-                any(i.get('layer') == 'contours' for i in self.map_segments):
-            parts.append(f"{self.interval_ft:,} ft contours")
+                (contours or any(i.get('layer') == 'contours' for i in self.map_segments)):
+            parts.append("{interval} ft contours" if contours else f"{self.interval_ft:,} ft contours")
         return "  ·  ".join(parts)
 
     def _build_decorations(self):
         self.decor_segments, self.decor_masks = [], []
-        if self.has_drawn and self.current_view_extent and not self.calibration_mode:
+        if self.has_drawn and self.current_view_extent and not self.calibration_mode and not self._wc_shown():
             try:
                 self.decor_segments, self.decor_masks = build_decorations(
-                    self.deco_options(), *self._deco_area(), self.chk_circle.isChecked(),
+                    self.deco_options(), self.current_view_extent, self.pw, self.ph, self.chk_circle.isChecked(),
                     self.active_planet, subtitle=self._subtitle())
             except Exception as e:
                 print(f"Decorations failed: {e}")
@@ -4570,6 +4637,9 @@ class PlotterApp(QMainWindow):
 
     def update_decorations(self, *_):
         if not self.has_drawn or self._loading:
+            return
+        if self.wc_info and self.watercolor_on():
+            self.recalc_timer.start(150)                 # the furniture has its own room on a watercolor sheet
             return
         if self.mission_mode:
             self.update_paper_plot()
@@ -4748,6 +4818,7 @@ class PlotterApp(QMainWindow):
                          'style': self.combo_system_style.currentIndex(),
                          'moons': self.chk_sys_moons.isChecked(), 'stars': self.chk_sys_stars.isChecked(),
                          'rays': self.chk_sys_rays.isChecked(), 'frame': self.chk_sys_frame.isChecked()},
+            'wc_labels': dict(self.wc_labels),
             'wc_mixes': {str(k): list(v) for k, v in self.wc_mixes.items()},
             'image': self._image_state(),
             'city': self._city_state(),
@@ -4796,6 +4867,7 @@ class PlotterApp(QMainWindow):
             self.paper_name = self.combo_paper.currentText()
             self.update_paper_dims()
             self._set_widget_state(dict({'wc_on': False}, **st))         # older projects have no template
+            self.wc_labels = dict(st.get('wc_labels') or {})
             self.wc_mixes = {int(k): tuple(v) for k, v in (st.get('wc_mixes') or {}).items()}
             self._fill_wc_colors()
             self.combo_region.setCurrentText(st.get('region', "None (Plot Full Selection)"))

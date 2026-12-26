@@ -734,6 +734,47 @@ def test_watercolor_template_layout():
                    for i, a in enumerate(boxes) for b in boxes[i + 1:])
 
 
+def test_watercolor_furniture_stays_off_the_painting():
+    furniture = dict(scale_bar=True, scale_units='Miles + km', north_arrow=True, frame=True, text_size='Extra large',
+                     details="EARTH  \u00b7  37.73\u00b0N 119.54\u00b0W  \u00b7  200 ft contours", pen='pencil', line_mm=0.5)
+    for pw, ph in ((190.0, 215.0), (148.0, 100.0), (102.0, 152.0)):
+        for graticule in ('Off', 'Edge ticks', 'Full lines'):
+            for kw in ({}, {'show_title': False, 'boxes': False}):
+                WC, segs, info, ext = _watercolor_case(pw, ph, furniture=dict(furniture, graticule=graticule), **kw)
+                x0, y0, x1, y1 = info['frame']
+                decor = [_to_mm(np.asarray(s['seg']), ext, pw, ph) for s in segs if s['layer'] == 'decor']
+                assert decor and {s['pen_id'] for s in segs if s['layer'] == 'decor'} == {'pencil'}
+                boxes = [b for _, b in info['samples']]
+                for p in decor:
+                    assert p.min() >= 0 and p[:, 0].max() <= pw and p[:, 1].max() <= ph
+                    if graticule != 'Full lines':
+                        assert not ((p[:, 0] > x0 + 0.1) & (p[:, 0] < x1 - 0.1) & (p[:, 1] > y0 + 0.1)
+                                    & (p[:, 1] < y1 - 0.1)).any()
+                    assert not any(p[:, 0].min() < b[2] and p[:, 0].max() > b[0] and p[:, 1].min() < b[3]
+                                   and p[:, 1].max() > b[1] for b in boxes if len(p) != 5)     # 5 = the frame
+    # no furniture: nothing is reserved for it
+    plain = _watercolor_case()[2]['frame']
+    assert plain == _watercolor_case(furniture={'graticule': 'Off'})[2]['frame']
+
+
+def test_watercolor_scale_bar_length():
+    _, segs, info, ext = _watercolor_case(furniture=dict(scale_bar=True, scale_units='Miles', line_mm=0.5))
+    bar = max(np.ptp(_to_mm(np.asarray(s['seg']), ext, 190.0, 215.0)[:, 0]) for s in segs if s['layer'] == 'decor')
+    miles = bar / 190.0 * 0.07 * np.pi / 180 * 6371.0 * np.cos(np.radians(37.73)) / 1.609344
+    assert min(abs(miles - m) for m in (0.25, 0.5, 1.0)) < 0.005
+
+
+def test_watercolor_label_choices():
+    def placed(labels=None):
+        return {n['key']: n['placed'] for n in _watercolor_case(labels=labels)[2]['names']}
+    auto = placed()
+    assert auto == {'peak:Test Dome': True, 'water:Test River': True, 'water:Test Lake': True}
+    # names switched off are still listed, so they can be switched on again
+    assert placed({'peak:Test Dome': False}) == dict(auto, **{'peak:Test Dome': False})
+    assert not any(placed(dict.fromkeys(auto, False)).values())
+    assert _watercolor_case(feats=False)[2]['names'] == []
+
+
 def test_watercolor_colors_and_detail():
     assert _watercolor_case(title='the big climb')[2]['title'] == 'The big climb'
     WC, _, info, _ = _watercolor_case()
