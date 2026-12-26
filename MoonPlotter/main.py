@@ -60,6 +60,8 @@ from export_dialog import ExportDialog
 from pen_dialog import PenManagerDialog
 from data_dialog import DataDialog
 import project_io
+import mailer
+from email_dialog import EmailDialog, MailJob
 from contour_engine import auto_contour_interval
 from config import AUTO_CONTOUR_TARGET_LINES
 import config as cfg              # calibrated per-machine values (cfg.PEN_LIFT_MM ...) are read at run time
@@ -617,6 +619,7 @@ class PlotterApp(QMainWindow):
         act(m_tools, "Data sources (sharper regional data)\u2026", self.open_data_dialog)
         act(m_tools, "Speed up global elevation (one time)\u2026", self.prepare_dem_files)
         act(m_tools, "Calibrate pen && knife heights\u2026", self.open_z_calibration)
+        act(m_tools, "Email color references\u2026", self.open_email_settings)
 
     # ------------------------------------------------------------------
     # UI CONSTRUCTION
@@ -1680,16 +1683,22 @@ class PlotterApp(QMainWindow):
         nrow.addStretch()
         nv.addLayout(nrow)
         self.field_wc_labels = self._field("Names on the map", names, "Untick a name to leave it off.")
-        self.chk_wc_numbers = QCheckBox("Number the areas")
-        self.chk_wc_boxes = QCheckBox("Color palette below the map")
+        self.chk_wc_numbers = QCheckBox("Number the areas (not plotted)")
+        self.chk_wc_numbers.setToolTip("Shown in the preview and on the color reference")
         self.chk_wc_preview = QCheckBox("Preview as painted")
         self.chk_wc_preview.setToolTip("Shows the paint on screen. Only the pencil and pen lines are plotted.")
-        for c in (self.chk_wc_title, self.chk_wc_numbers, self.chk_wc_boxes, self.chk_wc_preview):
+        for c in (self.chk_wc_title, self.chk_wc_numbers, self.chk_wc_preview):
             c.setChecked(True)
             v.addWidget(c)
             if c is self.chk_wc_title:
                 v.addWidget(self.txt_wc_title)
                 v.addWidget(self.field_wc_labels)
+        b = QPushButton("Save color reference\u2026")
+        b.setToolTip("A picture of the painted map with the numbers and the color palette.\n"
+                     "Every export also saves one next to its files.")
+        b.clicked.connect(self.save_color_reference)
+        v.addWidget(self._field("Color reference", b, "Exports plot only the lines. The numbers and the palette go "
+                                                      "on this picture."))
         self.sec_fill.add(self.widget_wc)
         self._fill_wc_colors()
         self._fill_wc_labels()
@@ -1698,7 +1707,6 @@ class PlotterApp(QMainWindow):
         self.combo_wc_pen.currentIndexChanged.connect(lambda _: self.recalc_timer.start(150))
         self.chk_wc_title.toggled.connect(self.trigger_recalc)
         self.chk_wc_numbers.toggled.connect(self.trigger_recalc)
-        self.chk_wc_boxes.toggled.connect(self.trigger_recalc)
         self.chk_wc_preview.toggled.connect(lambda _: None if self._loading else self.render_canvas())
 
     def _wc_shown(self):
@@ -1714,7 +1722,7 @@ class PlotterApp(QMainWindow):
         pen = self.combo_wc_pen.currentData() or 'pencil'
         return {'pen': pen, 'line_mm': self._pen_line_mm(pen), 'colors': self.slider_wc_colors.value(),
                 'min_mm2': self.slider_wc_min.value(), 'numbers': self.chk_wc_numbers.isChecked(),
-                'boxes': self.chk_wc_boxes.isChecked(), 'mixes': dict(self.wc_mixes),
+                'mixes': dict(self.wc_mixes),
                 'show_title': self.chk_wc_title.isChecked(), 'title': self.txt_wc_title.text().strip(),
                 'labels': dict(self.wc_labels), 'furniture': dict(
                     self.deco_options(), pen=pen, line_mm=self._pen_line_mm(pen),
@@ -1805,11 +1813,99 @@ class PlotterApp(QMainWindow):
 
     def _draw_wc_preview(self):
         if self._wc_shown() and self.chk_wc_preview.isChecked():
-            self.ax_prev.imshow(WC.painted(self.wc_info, self.wc_mixes, self.current_paper_color()),
-                                extent=self.wc_info['extent'], origin='upper', aspect='auto',
-                                interpolation='bilinear', zorder=1)
+            image = WC.painted(self.wc_info, self.wc_mixes, self.current_paper_color())
+            lines = self._draw_wc_guide(self.ax_prev, image, self.wc_info['extent'], self._paper_frame().to_data)
+            if lines:
+                self._lw_artists.append(lines)
             mid_lat = np.radians((self.current_view_extent[2] + self.current_view_extent[3]) / 2)
             self.ax_prev.set_aspect(1 / np.cos(mid_lat))
+
+    def _draw_wc_guide(self, ax, image, extent, place, strokes=None):
+        """The paint under the map lines and the area numbers over them: what is shown but never plotted.
+        place: paper mm -> coordinates of ax. Returns (line artist, line width in mm), or None without lines."""
+        pen = self.pens.get(self.combo_wc_pen.currentData() or 'pencil', self.pens['base'])
+        ax.imshow(image, extent=extent, origin='upper', aspect='auto', interpolation='bilinear', zorder=1)
+        strokes = self.wc_info['numbers'] + (strokes or [])
+        if not strokes:
+            return None
+        ax.imshow(WC.number_backing(image, self.wc_info), extent=extent, origin='upper', aspect='auto',
+                  interpolation='bilinear', zorder=12)
+        lines = LineCollection([place(p) for p in strokes], colors=pen['color'], linewidths=1.0, zorder=13)
+        ax.add_collection(lines)
+        return lines, self._pen_mm(pen)
+
+    def _save_reference_picture(self, path):
+        """The painted map with its numbers, and the color palette under it, as a PNG at paper size."""
+        info = self.wc_info
+        pw, ph, below = info['pw'], info['ph'], info['palette_mm']
+        fig = Figure(figsize=(pw / 25.4, (ph + below) / 25.4))
+        FigureCanvasAgg(fig)
+        ax = fig.add_axes([0, 0, 1, 1])
+        ax.axis('off')
+        image = WC.painted(info, self.wc_mixes, self.current_paper_color(), px_per_mm=8.0, palette=True)
+        lines, mm = self._draw_wc_guide(ax, image, (0, pw, -below, ph), lambda p: p, info['palette'])
+        lines.set_linewidth(mm * PT_PER_MM)
+        x0, _, y0, _ = info['extent']
+        sx, sy = self._paper_mm_per_data_unit()
+        text_boxes = self._text_mask_boxes()
+        for p_id in self.plot_order_pens():
+            pen = self.pens[p_id]
+            ax.add_collection(LineCollection([(np.asarray(ln) - (x0, y0)) * (sx, sy)
+                                              for ln in self._lines_for_pen(p_id, text_boxes)], colors=pen['color'],
+                                             linewidths=pen['width'] * PT_PER_MM, zorder=10))
+        ax.set_xlim(0, pw)
+        ax.set_ylim(-below, ph)
+        fig.savefig(path, dpi=250, format='png')
+
+    def save_color_reference(self):
+        if not (self.has_drawn and self._wc_shown()):
+            QMessageBox.warning(self, "Not Ready", "Draw a watercolor map first!")
+            return
+        path, _ = QFileDialog.getSaveFileName(self, "Save color reference",
+                                              os.path.join(desktop_dir(), "color_reference.png"), "PNG image (*.png)")
+        if path:
+            try:
+                self._save_reference_picture(path)
+                self.lbl_status.setText(f"Color reference saved to {path}")
+            except OSError as e:
+                QMessageBox.critical(self, "Color reference", f"Could not write {path}:\n{e}")
+
+    def _export_color_reference(self, export_path):
+        """Saves the color reference next to an exported watercolor and emails it, if that is set up.
+        Returns a note for the export message ('' for other maps)."""
+        if not self._wc_shown():
+            return ""
+        path = os.path.splitext(export_path)[0] + "_colors.png"
+        try:
+            self._save_reference_picture(path)
+        except OSError as e:
+            return f"\n\nThe color reference could not be saved: {e}"
+        note = f"\n\nOnly the lines are plotted. The painted map with its numbers and color palette is in:\n{path}\n"
+        settings = mailer.load_settings()
+        if not mailer.ready(settings):
+            return note + "To get it by email too, set up Tools \u203a Email color references."
+        title = self.wc_info['title'] or "Watercolor map"
+        job = MailJob(settings, f"{title}: color reference",
+                      f"The colors for {title}, exported from Topo Plotter Studio as {os.path.basename(export_path)}.",
+                      path)
+        job.done.connect(lambda problem: self._on_reference_mailed(problem, path))
+        self._workers.add(job)
+        job.finished.connect(lambda: self._workers.discard(job))
+        job.start()
+        return note + "It is being emailed to you now."
+
+    def _on_reference_mailed(self, problem, path):
+        if not problem:
+            self.lbl_status.setText("Color reference emailed.")
+            return
+        self.lbl_status.setText("The color reference was not emailed.")
+        QMessageBox.warning(self, "Email color references",
+                            f"The color reference was not emailed.\n{problem}\n\nThe picture is saved here:\n{path}\n\n"
+                            "Check the settings in Tools \u203a Email color references.")
+
+    def open_email_settings(self):
+        """Tools > Email color references."""
+        EmailDialog(self).exec()
 
     def _refresh_regions_on_map(self):
         """Outlines elevation that a template has just downloaded on the overview map."""
@@ -4690,7 +4786,7 @@ class PlotterApp(QMainWindow):
             'wc_on': (self.chk_wc, 'check'), 'wc_pen': (self.combo_wc_pen, 'data'),
             'wc_colors': (self.slider_wc_colors, 'value'), 'wc_min': (self.slider_wc_min, 'value'),
             'wc_title': (self.chk_wc_title, 'check'), 'wc_title_text': (self.txt_wc_title, 'text'),
-            'wc_numbers': (self.chk_wc_numbers, 'check'), 'wc_boxes': (self.chk_wc_boxes, 'check'),
+            'wc_numbers': (self.chk_wc_numbers, 'check'),
             'wc_preview': (self.chk_wc_preview, 'check'),
             'ski_run_pen': (self.combo_ski_run_pen, 'data'), 'ski_lift_pen': (self.combo_ski_lift_pen, 'data'),
         }
@@ -6468,7 +6564,8 @@ class PlotterApp(QMainWindow):
 
         export_fig.savefig(out_svg, format='svg')
         self.lbl_status.setText("SVG Generated Successfully!")
-        QMessageBox.information(self, "Success", f"Master SVG saved to:\n{out_svg}")
+        QMessageBox.information(self, "Success", f"Master SVG saved to:\n{out_svg}"
+                                + self._export_color_reference(out_svg))
 
     def export_action(self):
         if self.cut_mode():
@@ -6578,7 +6675,7 @@ class PlotterApp(QMainWindow):
             QMessageBox.warning(self, "No Data", "No vector elements found for the selected pens.")
             self.lbl_status.setText("Ready.")
             return
-        self._write_gcode_files(st, files, skipped, empty_tiles)
+        self._write_gcode_files(st, files, skipped, empty_tiles, base_filepath)
 
     def _build_pen_bodies(self, st, text_boxes, page_w, page_h, label=None):
         """Wrapped G-code body per pen for the whole plot, or for one page of a tiled plot (self._export_tile).
@@ -6671,7 +6768,7 @@ class PlotterApp(QMainWindow):
                               (f"Page {page}: " if page else "") + pen['name'], g))
         return files
 
-    def _write_gcode_files(self, st, files, skipped, empty_tiles=()):
+    def _write_gcode_files(self, st, files, skipped, empty_tiles=(), base_filepath=None):
         report, total, problems = [], 0.0, []
         for path, label, g in files:
             try:
@@ -6695,6 +6792,8 @@ class PlotterApp(QMainWindow):
             msg += "\n\nNo file for " + ", ".join(skipped) + " - nothing left to draw after clean-up."
         if empty_tiles:
             msg += "\n\nNothing to plot on page(s) " + ", ".join(empty_tiles) + " - no file for them."
+        if base_filepath:
+            msg += self._export_color_reference(base_filepath)
         if problems:
             msg += ("\n\n⚠ BED CHECK: these moves go outside the reachable area - the plotter would hit its "
                     "limits:\n" + "\n".join(problems) +

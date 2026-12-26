@@ -52,7 +52,7 @@ MIXES = {WATER: ('cerulean blue', None, 0.95),
          GLACIER: ('cerulean blue', None, 0.30)}
 OUTLINE_LAYER, LABEL_LAYER = 'wc_outlines', 'wc_labels'
 LAYERS = (OUTLINE_LAYER, LABEL_LAYER)
-LAYER_LABELS = {OUTLINE_LAYER: 'Watercolor outlines', LABEL_LAYER: 'Watercolor labels & boxes'}
+LAYER_LABELS = {OUTLINE_LAYER: 'Watercolor outlines', LABEL_LAYER: 'Watercolor title & names'}
 
 SHADE_BELOW, DEEP_BELOW = 0.60, 0.30      # hillshade limits (flat ground is 0.71)
 MIN_WATER_MM2 = 1.2
@@ -441,44 +441,39 @@ def sheet_scale(pw, ph):
     return float(np.clip(min(pw, ph) / 190.0, 0.62, 1.4))
 
 
-def page_layout(pw, ph, mixes, line_mm=0.5, title=False, above=0.0, below=0.0):
-    """Laid out like a page of a watercolor book: title, map, then a row of palette boxes with the paints
-    under them. mixes: one per box ([] = no palette). Small sheets get the numbers without the paint names.
-    above, below: mm to leave free around the frame for map furniture.
-    Returns {'frame': (x0, y0, x1, y1), 'boxes': [(x, y, w, h)], 'recipes': bool, 'heading': y, 'title': y, 'k'}."""
+def page_layout(pw, ph, line_mm=0.5, title=False, above=0.0, below=0.0):
+    """The sheet that gets plotted: a title and the map. above, below: mm to leave free around the frame for map
+    furniture. Returns {'frame': (x0, y0, x1, y1), 'title': y, 'k'}."""
     k = sheet_scale(pw, ph)
     m = max(3.0, 8.0 * k)
-    small, big, _, _ = caps(line_mm, k)
     top = ph - m
     title_y = top - title_cap(line_mm, k)
     if title:
         top = title_y - max(4.0 * k, above + 2.0 * k)
     else:
         top = min(top, ph - 1.5 - above)
-    out = {'frame': (m, m + below, pw - m, top), 'boxes': [], 'recipes': False, 'heading': None,
-           'title': title_y if title else None, 'k': k}
+    return {'frame': (m, m + below, pw - m, top), 'title': title_y if title else None, 'k': k}
+
+
+def palette_layout(pw, k, mixes, line_mm=0.5):
+    """The palette on the color reference, laid out like a page of a watercolor book: a heading, then boxes with
+    their number and paints underneath. It hangs below the sheet, so its y values are negative.
+    Returns {'height': mm below the sheet, 'boxes': [(x, y, w, h)], 'heading': y}."""
+    small, big, _, _ = caps(line_mm, k)
+    m, size, gap, line = max(3.0, 8.0 * k), 13.0 * k, 1.2 * k, 1.75 * small
     n = len(mixes)
-    if not n:
-        return out
-    size, gap, line = 13.0 * k, 1.2 * k, 1.75 * small
     widest = max(vector_text(t, 0, 0, small)[1][2] for x in mixes for t in mix_lines(x)) + 1.0
-    lines = max(len(mix_lines(x)) for x in mixes)
-    recipes, cols = True, int(min(n, (pw - 2 * m + 1.0) // widest))
-    cell_h = size + gap + big + lines * line + 2.0 * k
-    if cols < 1 or np.ceil(n / cols) * cell_h > 0.32 * ph:
-        recipes, cols, cell_h = False, int(min(n, (pw - 2 * m) // (size * 1.25))), size + gap + big + 1.5 * k
+    cols = int(np.clip((pw - 2 * m + 1.0) // max(widest, size * 1.25), 1, n))
     rows = int(np.ceil(n / cols))
     cols = int(np.ceil(n / rows))                         # 4 + 3 boxes rather than 6 + 1
-    step = min((pw - 2 * m) / cols, 24.0 * k if not recipes else 1e9)
-    y = m + rows * cell_h
+    cell_h = size + gap + big + max(len(mix_lines(x)) for x in mixes) * line + 2.0 * k
+    heading = -2.0 * k - small
+    boxes = []
     for i in range(n):
         in_row = min(cols, n - i // cols * cols)
-        cx = pw / 2.0 + (i % cols - (in_row - 1) / 2.0) * step
-        out['boxes'].append((cx - size / 2.0, y - i // cols * cell_h - size, size, size))
-    out['recipes'] = recipes
-    out['heading'] = y + 2.5 * k
-    out['frame'] = (m, y + 2.5 * k + small + 3.0 * k + below, pw - m, top)
-    return out
+        cx = pw / 2.0 + (i % cols - (in_row - 1) / 2.0) * (pw - 2 * m) / cols
+        boxes.append((cx - size / 2.0, heading - 2.5 * k - i // cols * cell_h - size, size, size))
+    return {'height': -heading + 2.5 * k + rows * cell_h + 0.5 * m, 'boxes': boxes, 'heading': heading}
 
 
 def caps(line_mm, k):
@@ -798,13 +793,14 @@ def place_labels(grid, areas, feats, line_mm, k, choices=None, max_peaks=8, max_
 
 
 def number_areas(grid, lab, keep, zones, line_mm, k):
-    """A small number in the roomiest spot of every area wide enough for one."""
+    """A small number in the roomiest spot of every area wide enough for one.
+    Returns (strokes, spots [(x, y, radius)] to clear of contour lines behind the numbers)."""
     from shapely.geometry import Point
     from shapely.strtree import STRtree
     cap = max(1.5, 3.0 * line_mm, 1.5 * k)
     room = cap * 0.95 + 0.6
     tree = STRtree(keep) if keep else None
-    strokes, clear = [], []
+    strokes, spots = [], []
     for z, n in zones.items():
         cc, _ = nd.label(lab == z)
         for q, s in enumerate(nd.find_objects(cc), 1):
@@ -818,8 +814,8 @@ def number_areas(grid, lab, keep, zones, line_mm, k):
             if tree is not None and len(tree.query(spot, predicate='intersects')):
                 continue
             strokes += vector_text(str(n), x, y - cap / 2.0, cap, anchor='center')[0]
-            clear.append(spot)
-    return strokes, clear
+            spots.append((x, y, 0.75 * cap))
+    return strokes, spots
 
 
 def _dense(p, step):
@@ -878,35 +874,26 @@ def trim_segments(segments, grid, areas, clear, interval_ft):
 # The whole template
 # ---------------------------------------------------------------------------------------------
 def build(segments, dem_m, dem_extent, cover, cover_extent, feats, extent, pw, ph, opts):
-    """opts: pen, line_mm, colors (6-8), min_mm2, numbers, boxes, mixes {zone: mix}, show_title, title
+    """opts: pen, line_mm, colors (6-8), min_mm2, numbers, mixes {zone: mix}, show_title, title
     ('' = automatic), interval_ft, labels {name key: True / False} (see place_labels), furniture (see _Furniture,
     plus its 'pen').
     segments: the strokes drawn so far (contours...). feats None = OpenStreetMap was unavailable.
-    Returns (all segments, info); info feeds the painted preview."""
+    Returns (the segments to plot, info). info feeds the painted preview and the color reference, which also show
+    the area numbers and the palette; those are never plotted."""
     from shapely.geometry import LineString
     from shapely.ops import unary_union
     line_mm = float(opts.get('line_mm', 0.5))
-    boxes = opts.get('boxes', True)
     mixes = {**MIXES, **(opts.get('mixes') or {})}
     title = (opts.get('title') or auto_title(feats, extent)) if opts.get('show_title', True) else ""
     title = title[:1].upper() + title[1:]                 # sentence case; names keep their own capitals
 
     furniture = _Furniture(opts.get('furniture'), sheet_scale(pw, ph))
-
-    def layout(zones):
-        return page_layout(pw, ph, [mixes[z] for z in zones] if boxes else [], line_mm, bool(title),
-                           furniture.above, furniture.strip)
-    # The number of rows of boxes sets the frame, and the frame sets which colors occur: start with all of them.
-    page = layout(ZONES)
-    for _ in range(2):
-        grid = _Grid(extent, pw, ph, page['frame'])
-        areas = color_areas(grid, dem_m, dem_extent, cover, cover_extent, feats, opts.get('min_mm2', 7.0),
-                            opts.get('colors', 8))
-        # streams too narrow to be an area are painted as a line, so they need the water box as well
-        used = [z for z in ZONES if (areas['lab'] == z).any() or (z == WATER and feats and feats['rivers'])]
-        page, before = layout(used), page
-        if np.allclose(page['frame'], before['frame']):
-            break
+    page = page_layout(pw, ph, line_mm, bool(title), furniture.above, furniture.strip)
+    grid = _Grid(extent, pw, ph, page['frame'])
+    areas = color_areas(grid, dem_m, dem_extent, cover, cover_extent, feats, opts.get('min_mm2', 7.0),
+                        opts.get('colors', 8))
+    # streams too narrow to be an area are painted as a line, so they need the water box as well
+    used = [z for z in ZONES if (areas['lab'] == z).any() or (z == WATER and feats and feats['rivers'])]
     k = page['k']
     lab = areas['lab']
     grid_frame = grid.frame
@@ -914,10 +901,7 @@ def build(segments, dem_m, dem_extent, cover, cover_extent, feats, extent, pw, p
 
     label_strokes, keep, names = place_labels(grid, areas, feats, line_mm, k, opts.get('labels')) if feats \
         else ([], [], [])
-    if opts.get('numbers', True):
-        s, c = number_areas(grid, lab, keep, number, line_mm, k)
-        label_strokes += s
-        keep = keep + c
+    numbers, spots = number_areas(grid, lab, keep, number, line_mm, k) if opts.get('numbers', True) else ([], [])
     clear = unary_union(keep) if keep else None
 
     from shapely.geometry import box
@@ -941,16 +925,16 @@ def build(segments, dem_m, dem_extent, cover, cover_extent, feats, extent, pw, p
     cap_name, cap_num, _, _ = caps(line_mm, k)
     if title:
         label_strokes += spaced_text(title, pw / 2.0, page['title'], title_cap(line_mm, k), x1 - x0)
-    if page['boxes']:
-        label_strokes += spaced_text("COLOR PALETTE", pw / 2.0, page['heading'], cap_name, x1 - x0)
-    samples = []
-    for z, (x, y, w, h) in zip(used, page['boxes']):
+
+    pal = palette_layout(pw, k, [mixes[z] for z in used], line_mm)
+    samples, palette = [], spaced_text("COLOR PALETTE", pw / 2.0, pal['heading'], cap_name, x1 - x0)
+    for z, (x, y, w, h) in zip(used, pal['boxes']):
         samples.append((z, (x, y, x + w, y + h)))
-        label_strokes.append(np.array([[x, y], [x + w, y], [x + w, y + h], [x, y + h], [x, y]]))
+        palette.append(np.array([[x, y], [x + w, y], [x + w, y + h], [x, y + h], [x, y]]))
         base = y - 1.2 * k - cap_num
-        label_strokes += vector_text(str(number[z]), x + w / 2.0, base, cap_num, anchor='center')[0]
-        for i, text in enumerate(mix_lines(mixes[z]) if page['recipes'] else [], 1):
-            label_strokes += vector_text(text, x + w / 2.0, base - i * 1.75 * cap_name, cap_name, anchor='center')[0]
+        palette += vector_text(str(number[z]), x + w / 2.0, base, cap_num, anchor='center')[0]
+        for i, text in enumerate(mix_lines(mixes[z]), 1):
+            palette += vector_text(text, x + w / 2.0, base - i * 1.75 * cap_name, cap_name, anchor='center')[0]
 
     fr = PaperFrame(extent, pw, ph, False, 'Earth')
     out = trim_segments(segments, grid, areas, clear, float(opts['interval_ft']))
@@ -961,17 +945,32 @@ def build(segments, dem_m, dem_extent, cover, cover_extent, feats, extent, pw, p
                 for p in group if len(p) >= 2]
     n_areas = sum(nd.label(lab == z)[1] for z in used)
     info = {'lab': lab.astype(np.uint8), 'hs': areas['hs'].astype(np.float32), 'frame': grid_frame, 'samples': samples,
+            'numbers': numbers, 'number_spots': spots, 'palette': palette, 'palette_mm': pal['height'],
             'title': title, 'names': names, 'streams': streams, 'extent': list(extent), 'pw': pw, 'ph': ph, 'n_areas': n_areas,
             'zones': [(z, number[z], zone_name(z, areas)) for z in used]}
     return out, info
 
 
-def painted(info, mixes=None, paper='#FFFFFF', px_per_mm=5.0, max_px=2400):
-    """The sheet as it might look painted: RGB uint8, whole page, first row at the top."""
+def number_backing(image, info):
+    """RGBA copy of a painted() image that is see-through except behind the area numbers: drawn over the map lines,
+    it keeps the numbers readable."""
+    from PIL import Image, ImageDraw
+    H, W = image.shape[:2]
+    s = W / info['pw']
+    alpha = Image.new('L', (W, H), 0)
+    d = ImageDraw.Draw(alpha)
+    for x, y, r in info['number_spots']:
+        d.ellipse([(x - r) * s, (info['ph'] - y - r) * s, (x + r) * s, (info['ph'] - y + r) * s], fill=255)
+    return np.dstack([image, np.asarray(alpha)])
+
+
+def painted(info, mixes=None, paper='#FFFFFF', px_per_mm=5.0, max_px=2400, palette=False):
+    """The sheet as it might look painted: RGB uint8, whole page, first row at the top.
+    palette: extend the page downward with the palette, for the color reference."""
     from PIL import Image, ImageDraw
     pw, ph = info['pw'], info['ph']
     s = min(px_per_mm, max_px / max(pw, ph))
-    W, H = int(round(pw * s)), int(round(ph * s))
+    W, H = int(round(pw * s)), int(round((ph + (info['palette_mm'] if palette else 0.0)) * s))
 
     def px(x0, y0, x1, y1):
         return slice(int(round((ph - y1) * s)), int(round((ph - y0) * s))), slice(int(round(x0 * s)), int(round(x1 * s)))
@@ -988,7 +987,7 @@ def painted(info, mixes=None, paper='#FFFFFF', px_per_mm=5.0, max_px=2400):
         for p in info['streams']:
             d.line([(x * s, (ph - y) * s) for x, y in p], fill=WATER, width=max(1, int(round(0.8 * s))))
         zone = np.array(im)
-    for z, b in info['samples']:
+    for z, b in info['samples'] if palette else ():
         q = px(*b)
         zone[q] = z
         strength[q] = np.linspace(1.5, 0.45, q[1].stop - q[1].start)     # strong to watery

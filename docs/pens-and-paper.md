@@ -81,7 +81,7 @@ usual construction-paper colours, or a custom colour.
 - Pencil lines stay put under paint. A mechanical pencil lead must reach the paper at the same height as your pens;
   check it with **Tools › Calibrate pen & knife heights**.
 - The paint colors in the preview were read off a photo of the paint box, so expect yours to differ a little. Try
-  each mix in its palette box first.
+  each mix on a scrap first.
 - Tape the sheet down on all sides. Rough paper needs a slower feed than card.
 
 ## Tips
