@@ -227,6 +227,10 @@ def default_pens():
                        'width': 0.50, 'opacity': 0.85, 'feed': 500},
         # Watercolor templates (Color section). 'fill_off': not ticked for the colour fill unless you ask for it.
         'pencil': {'id': 'pencil', 'name': 'Pencil (0.5)', 'color': '#55555A', 'width': 0.50, 'fill_off': True},
+        'micron_brown': {'id': 'micron_brown', 'name': 'Micron 05 Brown (0.45)', 'color': '#7A4A2B',
+                         'width': 0.45, 'fill_off': True},
+        'micron_brown_01': {'id': 'micron_brown_01', 'name': 'Micron 01 Brown (0.25)', 'color': '#7A4A2B',
+                            'width': 0.25, 'fill_off': True},
         'stabilo_brown': {'id': 'stabilo_brown', 'name': 'Stabilo Brown (0.4)', 'color': '#7A4A2B',
                           'width': 0.40, 'fill_off': True},
         'stabilo_black': {'id': 'stabilo_black', 'name': 'Stabilo Black (0.4)', 'color': '#1A1A1A',

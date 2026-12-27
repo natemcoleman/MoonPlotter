@@ -123,6 +123,8 @@ preview colour.
 | `svg_import.py` | Multi-layer SVG import for Image mode |
 | `city_roads.py` | City road maps: Nominatim boundary lookup, tiled Overpass download, `cities/*.npz` cache, local-metre projection, road classes, clipping (boundary or rectangle), joining pieces into long strokes, crowding measure, title. No Qt. |
 | `watercolor.py` | Watercolor templates: elevation, land cover and OpenStreetMap download and cache (`watercolor/`), color areas, shared outlines, names, numbers, paint mixes (`PAINTS`, `MIXES`), page layout with title and palette, painted preview image. No Qt. |
+| `mailer.py` | Emails a color reference from the user's own account (SMTP). Settings in `~/.moonplotter/email.json`, never in the repo. No Qt |
+| `email_dialog.py` | **Tools › Email color references** dialog and the background sending job |
 | `project_io.py` | Project files, presets, colourways, favourites (JSON) |
 | `ui_widgets.py` | `CollapsibleSection`, `LayerPanel`, `SwatchCombo`, `WheelGuard`, `swatch_icon` |
 | `theme.py` | Qt style sheet and matplotlib axes styling |
