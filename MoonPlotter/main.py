@@ -1629,8 +1629,8 @@ class PlotterApp(QMainWindow):
         v.setContentsMargins(0, 0, 0, 0)
         v.setSpacing(6)
         self.combo_wc_pen = QComboBox()
-        v.addWidget(self._field("Outlines drawn with", self.combo_wc_pen,
-                                "Contour lines use the pens in the Contours section."))
+        v.addWidget(self._field("Color boundaries drawn with", self.combo_wc_pen,
+                                "Names, title and map furniture use the contour pen, set in the Contours section."))
 
         self.slider_wc_colors = QSlider(Qt.Orientation.Horizontal)
         self.slider_wc_colors.setRange(6, 8)
@@ -1719,21 +1719,22 @@ class PlotterApp(QMainWindow):
                 and not self.cut_mode())
 
     def watercolor_options(self):
-        pen = self.combo_wc_pen.currentData() or 'pencil'
-        return {'pen': pen, 'line_mm': self._pen_line_mm(pen), 'colors': self.slider_wc_colors.value(),
+        pen, ink = self.combo_wc_pen.currentData() or 'pencil', self.combo_contour_pen.currentData() or 'base'
+        return {'pen': pen, 'text_pen': ink, 'text_mm': self._pen_line_mm(ink),
+                'line_mm': self._pen_line_mm(pen), 'colors': self.slider_wc_colors.value(),
                 'min_mm2': self.slider_wc_min.value(), 'numbers': self.chk_wc_numbers.isChecked(),
                 'mixes': dict(self.wc_mixes),
                 'show_title': self.chk_wc_title.isChecked(), 'title': self.txt_wc_title.text().strip(),
                 'labels': dict(self.wc_labels), 'furniture': dict(
-                    self.deco_options(), pen=pen, line_mm=self._pen_line_mm(pen),
+                    self.deco_options(), line_mm=self._pen_line_mm(ink),
                     details=self._subtitle(True) if self.chk_deco_title.isChecked() else "")}
 
     def _on_watercolor_toggled(self, on):
-        """The template needs its section and the contours on, and contours in a fine brown pen look like the
-        classic maps. Switching it off brings the earlier contour pens back."""
+        """The template needs its section and the contours on, and contours in a brown waterproof pen look like
+        the classic maps and don't run under paint. Switching it off brings the earlier contour pens back."""
         if not self._loading:
             combos = (self.combo_contour_pen, self.combo_index_pen)
-            brown = [cb.findData('stabilo_brown') for cb in combos]
+            brown = [cb.findData('micron_brown') for cb in combos]
             if on:
                 self._wc_section_was_on = self.sec_fill.is_enabled()
                 self.sec_fill.enable_box.setChecked(True)
@@ -1746,7 +1747,7 @@ class PlotterApp(QMainWindow):
                 if not self._wc_section_was_on:          # don't start a hatched fill nobody asked for
                     self.sec_fill.enable_box.setChecked(False)
                 for cb, pen in zip(combos, self._wc_pens_before or ()):
-                    if cb.currentData() == 'stabilo_brown' and cb.findData(pen) >= 0:
+                    if cb.currentData() == 'micron_brown' and cb.findData(pen) >= 0:
                         cb.setCurrentIndex(cb.findData(pen))
                 self._wc_pens_before = None
             if not self.interval_manual:
@@ -1945,7 +1946,7 @@ class PlotterApp(QMainWindow):
         # its title is set in the Color section; the furniture has a strip under the map instead of a title block
         self.chk_deco_title.setText("Title block" if hatch else "Details under the map")
         self.txt_title.setVisible(hatch)
-        self.combo_deco_pen.parentWidget().setVisible(hatch)      # drawn with the template's own pencil
+        self.combo_deco_pen.parentWidget().setVisible(hatch)      # drawn with the contour pen
         for w in (self.lbl_hatch, self.widget_hatch_opts, self.widget_tone):
             w.setVisible(hatch)
         self.lbl_source.setVisible(hatch and not is_hachure)

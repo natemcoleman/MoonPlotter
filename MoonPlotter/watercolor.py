@@ -1,4 +1,4 @@
-"""Watercolor templates: pencil outlines of flat color areas, for painting a relief map by hand.
+"""Watercolor templates: pencil outlines of flat color areas under inked contours and names, for painting a relief map by hand.
 
 The map is split into up to eight paints: forest and rock, each in full light, shade and deep shade, plus water
 and glaciers. The light comes from the north-west, as on printed relief maps. Everything is worked out in paper
@@ -52,7 +52,7 @@ MIXES = {WATER: ('cerulean blue', None, 0.95),
          GLACIER: ('cerulean blue', None, 0.30)}
 OUTLINE_LAYER, LABEL_LAYER = 'wc_outlines', 'wc_labels'
 LAYERS = (OUTLINE_LAYER, LABEL_LAYER)
-LAYER_LABELS = {OUTLINE_LAYER: 'Watercolor outlines', LABEL_LAYER: 'Watercolor title & names'}
+LAYER_LABELS = {OUTLINE_LAYER: 'Watercolor outlines', LABEL_LAYER: 'Title, names & frame'}
 
 SHADE_BELOW, DEEP_BELOW = 0.60, 0.30      # hillshade limits (flat ground is 0.71)
 MIN_WATER_MM2 = 1.2
@@ -874,21 +874,22 @@ def trim_segments(segments, grid, areas, clear, interval_ft):
 # The whole template
 # ---------------------------------------------------------------------------------------------
 def build(segments, dem_m, dem_extent, cover, cover_extent, feats, extent, pw, ph, opts):
-    """opts: pen, line_mm, colors (6-8), min_mm2, numbers, mixes {zone: mix}, show_title, title
-    ('' = automatic), interval_ft, labels {name key: True / False} (see place_labels), furniture (see _Furniture,
-    plus its 'pen').
+    """opts: pen, line_mm (color boundaries), text_pen, text_mm (lettering, frame and furniture),
+    colors (6-8), min_mm2, numbers, mixes {zone: mix}, show_title, title
+    ('' = automatic), interval_ft, labels {name key: True / False} (see place_labels), furniture (see _Furniture).
     segments: the strokes drawn so far (contours...). feats None = OpenStreetMap was unavailable.
     Returns (the segments to plot, info). info feeds the painted preview and the color reference, which also show
     the area numbers and the palette; those are never plotted."""
     from shapely.geometry import LineString
     from shapely.ops import unary_union
     line_mm = float(opts.get('line_mm', 0.5))
+    text_pen, text_mm = opts.get('text_pen', opts['pen']), float(opts.get('text_mm', line_mm))
     mixes = {**MIXES, **(opts.get('mixes') or {})}
     title = (opts.get('title') or auto_title(feats, extent)) if opts.get('show_title', True) else ""
     title = title[:1].upper() + title[1:]                 # sentence case; names keep their own capitals
 
     furniture = _Furniture(opts.get('furniture'), sheet_scale(pw, ph))
-    page = page_layout(pw, ph, line_mm, bool(title), furniture.above, furniture.strip)
+    page = page_layout(pw, ph, text_mm, bool(title), furniture.above, furniture.strip)
     grid = _Grid(extent, pw, ph, page['frame'])
     areas = color_areas(grid, dem_m, dem_extent, cover, cover_extent, feats, opts.get('min_mm2', 7.0),
                         opts.get('colors', 8))
@@ -899,7 +900,7 @@ def build(segments, dem_m, dem_extent, cover, cover_extent, feats, extent, pw, p
     grid_frame = grid.frame
     number = {z: i for i, z in enumerate(used, 1)}
 
-    label_strokes, keep, names = place_labels(grid, areas, feats, line_mm, k, opts.get('labels')) if feats \
+    label_strokes, keep, names = place_labels(grid, areas, feats, text_mm, k, opts.get('labels')) if feats \
         else ([], [], [])
     numbers, spots = number_areas(grid, lab, keep, number, line_mm, k) if opts.get('numbers', True) else ([], [])
     clear = unary_union(keep) if keep else None
@@ -920,11 +921,11 @@ def build(segments, dem_m, dem_extent, cover, cover_extent, feats, extent, pw, p
                     streams.append(run)
                     lines += _pieces(run, clear, None, 0.6)
     x0, y0, x1, y1 = grid_frame
-    lines.append(np.array([[x0, y0], [x1, y0], [x1, y1], [x0, y1], [x0, y0]]))
+    label_strokes.append(np.array([[x0, y0], [x1, y0], [x1, y1], [x0, y1], [x0, y0]]))
 
     cap_name, cap_num, _, _ = caps(line_mm, k)
     if title:
-        label_strokes += spaced_text(title, pw / 2.0, page['title'], title_cap(line_mm, k), x1 - x0)
+        label_strokes += spaced_text(title, pw / 2.0, page['title'], title_cap(text_mm, k), x1 - x0)
 
     pal = palette_layout(pw, k, [mixes[z] for z in used], line_mm)
     samples, palette = [], spaced_text("COLOR PALETTE", pw / 2.0, pal['heading'], cap_name, x1 - x0)
@@ -939,8 +940,8 @@ def build(segments, dem_m, dem_extent, cover, cover_extent, feats, extent, pw, p
     fr = PaperFrame(extent, pw, ph, False, 'Earth')
     out = trim_segments(segments, grid, areas, clear, float(opts['interval_ft']))
     extras = furniture.draw(grid_frame, extent, pw, ph, clear)
-    for layer, group, pen in ((OUTLINE_LAYER, lines, opts['pen']), (LABEL_LAYER, label_strokes, opts['pen']),
-                              ('decor', extras, furniture.o.get('pen', opts['pen']))):
+    for layer, group, pen in ((OUTLINE_LAYER, lines, opts['pen']), (LABEL_LAYER, label_strokes, text_pen),
+                              ('decor', extras, text_pen)):
         out += [{'type': 'border', 'layer': layer, 'seg': fr.to_data(p), 'level': 0, 'pen_id': pen}
                 for p in group if len(p) >= 2]
     n_areas = sum(nd.label(lab == z)[1] for z in used)

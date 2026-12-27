@@ -24,8 +24,8 @@ Open it with **Tools › Pens…** or the **Pens…** button under the preview. 
 
 The built-in set covers Pilot G2 gel pens (0.38 mm black, blue and red; 0.7 mm black, pink, orange, cyan,
 blue, red, green, yellow and purple), Sakura Gelly Roll opaque white in 05, 08 and 10, and a **Cutter
-Blade** tool pen. For watercolor templates there are also a 0.5 mm pencil and Stabilo fineliners in brown and
-black; the colour fill leaves these three out unless you tick them. Edit the list to match what you own.
+Blade** tool pen. For watercolor templates there are also a 0.5 mm pencil, brown Sakura Pigma Microns
+in 05 and 01, and Stabilo fineliners in brown and black; the colour fill leaves these out unless you tick them. Edit the list to match what you own.
 
 ## Calibration sheet
 
@@ -74,10 +74,12 @@ usual construction-paper colours, or a custom colour.
 
 ## Watercolor paper
 
+- Pigma Micron ink is [waterproof once dry](https://www.jacksonsart.com/media/pdf/pigma-micron.pdf), so it suits the
+  contours and names. Let it dry fully before you paint. Rough paper is hard on very fine tips; an 05 lasts longer
+  than an 01.
 - Stabilo lists its point 88 fineliner as
   [not water resistant](https://www.stabilo.com/uk/fineliner-stabilo-point-88/88-45-2-20), so contour lines
-  drawn with it will probably run when you paint over them. Try pen, paper and paint on a scrap first, or use a
-  waterproof pigment liner.
+  drawn with it will probably run when you paint over them. Try any new pen, paper and paint on a scrap first.
 - Pencil lines stay put under paint. A mechanical pencil lead must reach the paper at the same height as your pens;
   check it with **Tools › Calibrate pen & knife heights**.
 - The paint colors in the preview were read off a photo of the paint box, so expect yours to differ a little. Try

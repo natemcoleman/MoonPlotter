@@ -159,9 +159,10 @@ on steep slopes some are left out so the paint shows. Slopes too steep for trees
 
 <p align="center"><img src="images/watercolor_half_dome.jpg" width="50%" alt="Color reference for a Half Dome watercolor: the painted map with numbers and the color palette"></p>
 
-- **Outlines drawn with**: the tool for outlines, names and boxes, a pencil by default. Ticking the template also
-  sets the contour pens to **Stabilo Brown**; pick another in **Contours** if you like. Unticking it brings your
-  earlier pens back. Many fineliners run when they get wet: see [Pens and paper](pens-and-paper.md#watercolor-paper).
+- **Color boundaries drawn with**: a pencil by default, so the lines fade into the painting. Everything else (contours,
+  names, title, frame and map furniture) uses the contour pen. Ticking the template sets that to **Micron 05
+  Brown**, a waterproof pen; pick another in **Contours** if you like. Unticking it brings your earlier pens back.
+  Some fineliners run when they get wet: see [Pens and paper](pens-and-paper.md#watercolor-paper).
 - **Most colors to use**: 6 to 8. The map may need fewer; colors it doesn't use get no palette box.
 - **Colors**: each one is a paint, or 3 parts of one paint to 1 part of another, with a stated amount of
   water. They come from the 18 paints of the Emily Lex Studio set. Double-click a color to mix it from other
@@ -232,7 +233,7 @@ All lettering uses single-stroke (Hershey) fonts, so it plots cleanly with a pen
 Map lines are blanked behind the title, scale bar and labels.
 
 On a [watercolor template](#watercolor-template) the furniture stays off the painting and is drawn with the
-template's own pencil, whatever pen or colourway is set. The details, north arrow and scale bar go under the map,
+contour pen. The details, north arrow and scale bar go under the map,
 and coordinates run around the outside. **Neat-line frame** adds a second line around the map. The title is set
 in the **Color** section.
 

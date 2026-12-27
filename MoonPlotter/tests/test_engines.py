@@ -703,7 +703,7 @@ def _watercolor_case(pw=190.0, ph=215.0, feats=True, **opts):
     contours = generate_contours(dem, ext, ext, _params(
         active_planet='Earth', interval_ft=200, index_interval=5, dem_multiplier=3.28084, dem_extent=ext,
         show_borders=False, paper_w_mm=pw, paper_h_mm=ph))
-    o = dict(pen='pencil', line_mm=0.5, colors=8, min_mm2=7.0, numbers=True, interval_ft=200)
+    o = dict(pen='pencil', line_mm=0.5, text_pen='ink', text_mm=0.45, colors=8, min_mm2=7.0, numbers=True, interval_ft=200)
     o.update(opts)
     segs, info = WC.build(contours, dem, ext, cover, ext, f if feats else None, ext, pw, ph, o)
     return WC, segs, info, ext
@@ -718,6 +718,8 @@ def test_watercolor_template_layout():
         WC, segs, info, ext = _watercolor_case(pw, ph)
         x0, y0, x1, y1 = info['frame']
         assert {s['layer'] for s in segs} == {'contours', WC.OUTLINE_LAYER, WC.LABEL_LAYER}
+        assert {(s['layer'], s['pen_id']) for s in segs if s['layer'] != 'contours'} == \
+            {(WC.OUTLINE_LAYER, 'pencil'), (WC.LABEL_LAYER, 'ink')}             # pencil: color boundaries only
         for s in segs:
             p = _to_mm(np.asarray(s['seg']), ext, pw, ph)
             assert p.min() >= 0 and p[:, 0].max() <= pw and p[:, 1].max() <= ph          # on the sheet
@@ -739,14 +741,14 @@ def test_watercolor_template_layout():
 
 def test_watercolor_furniture_stays_off_the_painting():
     furniture = dict(scale_bar=True, scale_units='Miles + km', north_arrow=True, frame=True, text_size='Extra large',
-                     details="EARTH  \u00b7  37.73\u00b0N 119.54\u00b0W  \u00b7  200 ft contours", pen='pencil', line_mm=0.5)
+                     details="EARTH  \u00b7  37.73\u00b0N 119.54\u00b0W  \u00b7  200 ft contours", line_mm=0.45)
     for pw, ph in ((190.0, 215.0), (148.0, 100.0), (102.0, 152.0)):
         for graticule in ('Off', 'Edge ticks', 'Full lines'):
             for kw in ({}, {'show_title': False}):
                 WC, segs, info, ext = _watercolor_case(pw, ph, furniture=dict(furniture, graticule=graticule), **kw)
                 x0, y0, x1, y1 = info['frame']
                 decor = [_to_mm(np.asarray(s['seg']), ext, pw, ph) for s in segs if s['layer'] == 'decor']
-                assert decor and {s['pen_id'] for s in segs if s['layer'] == 'decor'} == {'pencil'}
+                assert decor and {s['pen_id'] for s in segs if s['layer'] == 'decor'} == {'ink'}
                 for p in decor:
                     assert p.min() >= 0 and p[:, 0].max() <= pw and p[:, 1].max() <= ph
                     if graticule != 'Full lines':
@@ -785,7 +787,7 @@ def test_watercolor_colors_and_detail():
     assert _watercolor_case(min_mm2=150.0)[2]['n_areas'] < info['n_areas']     # less detail
     assert len(_watercolor_case(colors=6)[2]['zones']) <= 6
     WC, segs, info, _ = _watercolor_case(feats=False, show_title=False)     # OpenStreetMap not answering
-    assert not any(s['layer'] == WC.LABEL_LAYER for s in segs)
+    assert sum(s['layer'] == WC.LABEL_LAYER for s in segs) == 1                       # only the frame
 
 
 def test_watercolor_painted_preview():

@@ -7,7 +7,7 @@ are in [`docs/development.md`](docs/development.md). **Which file holds which fe
 [`docs/architecture.md`](docs/architecture.md). Where everything else lives is listed in section 2 under
 **Where state lives**; each fact is kept in one place only.
 
-Last updated: 26 December 2026 (watercolor color reference and email).
+Last updated: 27 December 2026 (watercolor pens, color reference and email).
 
 ---
 
