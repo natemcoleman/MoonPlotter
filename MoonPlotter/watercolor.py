@@ -53,8 +53,8 @@ MIXES = {WATER: ('cerulean blue', None, 0.95),
 # How the washes are varied in the preview, as a painter would: zones that run into each other while wet, and a
 # touch of another paint at either end. name: (zones from light to dark, (paint, amount) at the light end,
 # (paint, amount) at the dark end, the words for both ends)
-WASHES = {'forest': ((FOREST, FOREST_SHADE, FOREST_DEEP), ('lemon yellow', 0.13), ('ultramarine', 0.20), "sun to shade"),
-          'rock': ((ROCK, ROCK_SHADE, ROCK_DEEP), ('yellow ochre', 0.05), ('violet', 0.10), "sun to shade"),
+WASHES = {'forest': ((FOREST, FOREST_SHADE, FOREST_DEEP), ('lemon yellow', 0.12), ('ultramarine', 0.25), "sun to shade"),
+          'rock': ((ROCK, ROCK_SHADE, ROCK_DEEP), ('yellow ochre', 0.06), ('violet', 0.14), "sun to shade"),
           'glacier': ((GLACIER,), ('white', 0.0), ('ultramarine', 0.25), "sun to shade"),
           'water': ((WATER,), ('white', 0.0), ('ultramarine', 0.45), "shore to middle")}
 OUTLINE_LAYER, LABEL_LAYER = 'wc_outlines', 'wc_labels'
@@ -1067,7 +1067,7 @@ def _painted_map(lab, hs, mixes, s):
     blur = nd.gaussian_filter
     families = {name: np.isin(lab, w[0]) for name, w in WASHES.items()}
     # light and shade: mostly the real light, partly the outlined areas so that they stay recognizable
-    light = np.interp(blur(hs, 0.35 * s), (0.10, 0.45, 0.70, 0.92), (2.0, 1.0, 0.1, -0.6)).astype(np.float32)
+    light = np.interp(blur(hs, 0.35 * s), (0.12, 0.48, 0.70, 0.88), (2.0, 1.05, 0.2, -0.6)).astype(np.float32)
     total, weight = np.zeros(lab.shape + (3,), np.float32), np.zeros(lab.shape, np.float32)
     noise = _paper_noise(lab.shape, s)
     pool = np.zeros(lab.shape, np.float32)                # pigment gathers along the edge of a wash
@@ -1083,11 +1083,11 @@ def _painted_map(lab, hs, mixes, s):
         else:
             m = mask.astype(np.float32)
             step = blur(np.where(mask, lab - zones[0], 0).astype(np.float32), 0.45 * s) / np.maximum(blur(m, 0.45 * s), 0.05)
-            level = 0.65 * light + 0.35 * step + 0.9 * (noise - 1.0)      # uneven water also shifts the mix
+            level = 0.75 * light + 0.25 * step + 0.9 * (noise - 1.0)      # uneven water also shifts the mix
             level = np.minimum(level, float(lab[mask].max() - zones[0]))
         pool += np.where(mask, 0.22 * np.exp(-inside / 0.3), 0.0)
         # forest and rock run into each other a little; water and ice keep a crisp edge
-        w = blur(mask.astype(np.float32), (0.30 if name in ('forest', 'rock') else 0.07) * s)
+        w = blur(mask.astype(np.float32), (0.45 if name in ('forest', 'rock') else 0.07) * s)
         total += wash(name, level, mixes) * w[..., None]
         weight += w
     return total / np.maximum(weight, 1e-3)[..., None] * (noise + pool)[..., None]
