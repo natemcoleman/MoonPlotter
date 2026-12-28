@@ -174,10 +174,13 @@ on steep slopes some are left out so the paint shows. Slopes too steep for trees
   marked **(no room)** would cover another one. Your choices are saved with the project.
 - **Number the areas**: shows each area's color number in the preview and on the color reference. Areas too small
   for a number go without.
-- **Preview as painted**: shows the paint on screen.
+- **Preview as painted**: shows the paint on screen, with washes that fade and run together. The light follows the
+  terrain: a slope turns gradually from one numbered color to the next, with a touch of another paint in full sun
+  and in deep shade, and lakes darken toward the middle. Every shade is a mix of the listed paints.
 
 Only the lines are plotted: contours, outlines, title, names and map furniture. The paint, the numbers and the color
-palette go on the **color reference**, a picture to paint from. **Export G-code** and **Save SVG** save it next to
+palette go on the **color reference**, a picture to paint from. Its **Blends** bars show how the numbered colors run
+into each other and which paint to touch in at each end. **Export G-code** and **Save SVG** save it next to
 the exported files as `<name>_colors.png`, and **Save color reference…** makes one at any time.
 
 **To get the reference by email**, open **Tools › Email color references** once. Enter your address and an app

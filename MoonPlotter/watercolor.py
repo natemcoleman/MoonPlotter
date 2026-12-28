@@ -32,24 +32,31 @@ FINE_DEM_DEG = 1.5e-4         # elevation at least this fine (~15 m) is never re
 
 WATER, FOREST, FOREST_SHADE, FOREST_DEEP, ROCK, ROCK_SHADE, ROCK_DEEP, GLACIER = range(1, 9)
 # The paint set the templates are planned for (Emily Lex Studio, 18 colors): name -> color of a strong wash.
-# Read off a photo of the swatches on the box, so they are close, not exact.
+# Read off a photo of the swatches on the box (converted from the phone's wide color range), so close, not exact.
 PAINTS = {
-    'white': '#F6F4E7', 'lemon yellow': '#E5D639', 'yellow middle': '#E4BD25', 'orange yellow': '#D89D34',
-    'yellow ochre': '#B4833B', 'scarlet': '#CC5048', 'vermillion hue': '#D05131', 'rose': '#D16791',
-    'violet': '#6C609B', 'cerulean blue': '#94B8DA', 'ultramarine': '#6882B7', 'prussian blue': '#545F8C',
-    'yellow green': '#83A622', 'permanent green': '#69922A', 'green deep': '#557741', "hooker's green": '#5C8A5B',
-    'burnt umber': '#7A5840', 'lamp black': '#4A5053'}
+    'white': '#F8F2DE', 'lemon yellow': '#EEDB1E', 'yellow middle': '#F2C21C', 'orange yellow': '#E9A01E',
+    'yellow ochre': '#C4862F', 'scarlet': '#DC4A44', 'vermillion hue': '#E0501E', 'rose': '#E2689A',
+    'violet': '#6F5FA4', 'cerulean blue': '#93C4E6', 'ultramarine': '#5F82C0', 'prussian blue': '#47619F',
+    'yellow green': '#85AE1E', 'permanent green': '#649626', 'green deep': '#4C763B', "hooker's green": '#4B9056',
+    'burnt umber': '#84604A', 'lamp black': '#4B565D'}
 ZONES = {WATER: "Water", FOREST: "Forest", FOREST_SHADE: "Forest shade", FOREST_DEEP: "Forest deep shade",
          ROCK: "Rock", ROCK_SHADE: "Rock shade", ROCK_DEEP: "Rock deep shade", GLACIER: "Glacier"}
 # zone -> (paint, second paint or None, strength). Two paints are mixed 3 parts to 1. Strength 1 is a strong wash.
 MIXES = {WATER: ('cerulean blue', None, 0.95),
-         FOREST: ('permanent green', None, 0.25),
+         FOREST: ('permanent green', 'green deep', 0.27),
          FOREST_SHADE: ('green deep', 'yellow ochre', 0.45),
          FOREST_DEEP: ('green deep', 'burnt umber', 0.65),
          ROCK: ('burnt umber', None, 0.07),
          ROCK_SHADE: ('burnt umber', 'ultramarine', 0.30),
          ROCK_DEEP: ('lamp black', 'burnt umber', 0.40),
          GLACIER: ('cerulean blue', None, 0.30)}
+# How the washes are varied in the preview, as a painter would: zones that run into each other while wet, and a
+# touch of another paint at either end. name: (zones from light to dark, (paint, amount) at the light end,
+# (paint, amount) at the dark end, the words for both ends)
+WASHES = {'forest': ((FOREST, FOREST_SHADE, FOREST_DEEP), ('lemon yellow', 0.12), ('ultramarine', 0.25), "sun to shade"),
+          'rock': ((ROCK, ROCK_SHADE, ROCK_DEEP), ('yellow ochre', 0.06), ('violet', 0.14), "sun to shade"),
+          'glacier': ((GLACIER,), ('white', 0.0), ('ultramarine', 0.25), "sun to shade"),
+          'water': ((WATER,), ('white', 0.0), ('ultramarine', 0.45), "shore to middle")}
 OUTLINE_LAYER, LABEL_LAYER = 'wc_outlines', 'wc_labels'
 LAYERS = (OUTLINE_LAYER, LABEL_LAYER)
 LAYER_LABELS = {OUTLINE_LAYER: 'Watercolor outlines', LABEL_LAYER: 'Title, names & frame'}
@@ -474,6 +481,41 @@ def palette_layout(pw, k, mixes, line_mm=0.5):
         cx = pw / 2.0 + (i % cols - (in_row - 1) / 2.0) * (pw - 2 * m) / cols
         boxes.append((cx - size / 2.0, heading - 2.5 * k - i // cols * cell_h - size, size, size))
     return {'height': -heading + 2.5 * k + rows * cell_h + 0.5 * m, 'boxes': boxes, 'heading': heading}
+
+
+def blend_levels(name, used):
+    """The range of wash() levels that this map can show, for its bar on the color reference."""
+    zones = WASHES[name][0]
+    if len(zones) == 1:
+        return 0.0, 2.0
+    have = [i for i, z in enumerate(zones) if z in used]
+    return (-0.5 if have[0] == 0 else float(have[0])), float(have[-1])
+
+
+def blend_lines(name):
+    """How to vary a wash, one short line each."""
+    _, (light, l_amount), (dark, d_amount), ends = WASHES[name]
+    a, b = ends.split(" to ")
+    return [f"{name}: {ends}"] + ([f"+ a touch of {light} in {a}"] if l_amount else []) + \
+        ([f"+ a touch of {dark} in {b}"] if d_amount else [])
+
+
+def blends_layout(pw, k, names, top, line_mm=0.5):
+    """Bars under the palette that show how the colors run together. top: y (mm) where the free space starts.
+    Returns {'height': mm used, 'boxes': [(x, y, w, h)], 'heading': y}."""
+    small, big, _, _ = caps(line_mm, k)
+    m, h, gap = max(3.0, 8.0 * k), 8.0 * k, 5.0 * k
+    n = len(names)
+    widest = max(vector_text(t, 0, 0, small)[1][2] for x in names for t in blend_lines(x))
+    cols = int(np.clip((pw - 2 * m + gap) // (widest + gap), 1, n))
+    rows = int(np.ceil(n / cols))
+    cols = int(np.ceil(n / rows))
+    w = (pw - 2 * m - (cols - 1) * gap) / cols
+    cell_h = h + 1.2 * k + big + max(len(blend_lines(x)) for x in names) * 1.75 * small + 2.5 * k
+    heading = top - small
+    lone = [(cols - min(cols, n - i // cols * cols)) * (w + gap) / 2.0 for i in range(n)]      # centers a short row
+    boxes = [(m + lone[i] + (i % cols) * (w + gap), heading - 2.5 * k - i // cols * cell_h - h, w, h) for i in range(n)]
+    return {'height': small + 2.5 * k + rows * cell_h + 0.4 * m, 'boxes': boxes, 'heading': heading}
 
 
 def caps(line_mm, k):
@@ -937,6 +979,24 @@ def build(segments, dem_m, dem_extent, cover, cover_extent, feats, extent, pw, p
         for i, text in enumerate(mix_lines(mixes[z]), 1):
             palette += vector_text(text, x + w / 2.0, base - i * 1.75 * cap_name, cap_name, anchor='center')[0]
 
+    names_used = [n for n, wash_ in WASHES.items() if any(z in used for z in wash_[0])]
+    bars = blends_layout(pw, k, names_used, -pal['height'], line_mm)
+    palette += spaced_text("BLENDS", pw / 2.0, bars['heading'], cap_name, x1 - x0)
+    blends = []
+    for name, (x, y, w, h) in zip(names_used, bars['boxes']):
+        blends.append((name, (x, y, x + w, y + h)))
+        palette.append(np.array([[x, y], [x + w, y], [x + w, y + h], [x, y + h], [x, y]]))
+        base, zones = y - 1.2 * k - cap_num, WASHES[name][0]
+        lo, hi = blend_levels(name, used)
+        for i, z in enumerate(zones):
+            if z in used:
+                at = x + w * ((i - lo) / (hi - lo) if len(zones) > 1 and hi > lo else 0.5)
+                t, b = vector_text(str(number[z]), at, base, cap_num, anchor='center')
+                shift = min(0.0, x + w - b[2])            # the last number stays under its bar
+                palette += [p + [shift, 0.0] for p in t]
+        for i, text in enumerate(blend_lines(name), 1):
+            palette += vector_text(text, x + w / 2.0, base - i * 1.75 * cap_name, cap_name, anchor='center')[0]
+
     fr = PaperFrame(extent, pw, ph, False, 'Earth')
     out = trim_segments(segments, grid, areas, clear, float(opts['interval_ft']))
     extras = furniture.draw(grid_frame, extent, pw, ph, clear)
@@ -946,7 +1006,8 @@ def build(segments, dem_m, dem_extent, cover, cover_extent, feats, extent, pw, p
                 for p in group if len(p) >= 2]
     n_areas = sum(nd.label(lab == z)[1] for z in used)
     info = {'lab': lab.astype(np.uint8), 'hs': areas['hs'].astype(np.float32), 'frame': grid_frame, 'samples': samples,
-            'numbers': numbers, 'number_spots': spots, 'palette': palette, 'palette_mm': pal['height'],
+            'numbers': numbers, 'number_spots': spots, 'palette': palette, 'palette_mm': pal['height'] + bars['height'],
+            'blends': blends,
             'title': title, 'names': names, 'streams': streams, 'extent': list(extent), 'pw': pw, 'ph': ph, 'n_areas': n_areas,
             'zones': [(z, number[z], zone_name(z, areas)) for z in used]}
     return out, info
@@ -965,6 +1026,73 @@ def number_backing(image, info):
     return np.dstack([image, np.asarray(alpha)])
 
 
+def _density(color):
+    """Optical density per channel of a paint or mix on white paper. Transparent washes add up in density."""
+    c = PAINTS.get(color, color).lstrip('#')
+    return np.array([-np.log(max(1, int(c[i:i + 2], 16)) / 255.0) for i in (0, 2, 4)], np.float32)
+
+
+def wash(name, level, mixes):
+    """Density (..., 3) of one of the WASHES. level: 0 = its light color, 1 = the next one, 2 = the darkest; below 0
+    the paint is thinned with more water. Between two whole numbers the two colors run together."""
+    zones, (light, l_amount), (dark, d_amount), _ = WASHES[name]
+    table = np.stack([_density(mix_color(mixes[z])) for z in zones])
+    if len(zones) == 1:                                   # one color: from thin to strong
+        table = table * np.array([[0.55], [0.95], [1.25]], np.float32)
+    level = np.asarray(level, np.float32)
+    x = np.clip(level, 0.0, len(table) - 1.0)
+    i = np.minimum(x.astype(int), len(table) - 2)
+    f = (x - i)[..., None]
+    out = table[i] * (1.0 - f) + table[i + 1] * f
+    out = out * (1.0 + 0.8 * np.clip(level, -0.6, 0.0))[..., None]
+    return (out + _density(light) * (l_amount * np.clip(0.4 - level, 0.0, 1.0))[..., None]
+            + _density(dark) * (d_amount * np.clip(level - 0.5, 0.0, 1.5) / 1.5)[..., None])
+
+
+def _paper_noise(shape, s):
+    """Uneven water and pigment, about 1 on average: slow blooms, smaller ones, and the grain of the paper."""
+    rng = np.random.default_rng(7)
+    out = np.ones(shape, np.float32)
+    for mm, amount in ((9.0, 0.08), (2.0, 0.025), (0.15, 0.02)):
+        step = max(1, int(mm * s / 3.0))                  # slow variation is made small and enlarged
+        small = rng.standard_normal((shape[0] // step + 8, shape[1] // step + 8)).astype(np.float32)
+        small = nd.gaussian_filter(small, mm * s / step / 2.0)
+        n = nd.zoom(small, step, order=1)[:shape[0], :shape[1]] if step > 1 else small[:shape[0], :shape[1]]
+        out += amount * n / max(1e-6, float(n.std()))
+    return np.clip(out, 0.6, 1.4)
+
+
+def _painted_map(lab, hs, mixes, s):
+    """Density of the painted map (inside the frame). lab, hs: zones and light at s pixels per mm."""
+    blur = nd.gaussian_filter
+    families = {name: np.isin(lab, w[0]) for name, w in WASHES.items()}
+    # light and shade: mostly the real light, partly the outlined areas so that they stay recognizable
+    light = np.interp(blur(hs, 0.35 * s), (0.12, 0.48, 0.70, 0.88), (2.0, 1.05, 0.2, -0.6)).astype(np.float32)
+    total, weight = np.zeros(lab.shape + (3,), np.float32), np.zeros(lab.shape, np.float32)
+    noise = _paper_noise(lab.shape, s)
+    pool = np.zeros(lab.shape, np.float32)                # pigment gathers along the edge of a wash
+    for name, mask in families.items():
+        if not mask.any():
+            continue
+        zones = WASHES[name][0]
+        inside = nd.distance_transform_edt(np.pad(mask, 1, constant_values=False))[1:-1, 1:-1].astype(np.float32) / s
+        if name == 'water':
+            level = 2.0 * (1.0 - np.exp(-inside / 2.5))
+        elif name == 'glacier':
+            level = light + 0.3
+        else:
+            m = mask.astype(np.float32)
+            step = blur(np.where(mask, lab - zones[0], 0).astype(np.float32), 0.45 * s) / np.maximum(blur(m, 0.45 * s), 0.05)
+            level = 0.75 * light + 0.25 * step + 0.9 * (noise - 1.0)      # uneven water also shifts the mix
+            level = np.minimum(level, float(lab[mask].max() - zones[0]))
+        pool += np.where(mask, 0.22 * np.exp(-inside / 0.3), 0.0)
+        # forest and rock run into each other a little; water and ice keep a crisp edge
+        w = blur(mask.astype(np.float32), (0.45 if name in ('forest', 'rock') else 0.07) * s)
+        total += wash(name, level, mixes) * w[..., None]
+        weight += w
+    return total / np.maximum(weight, 1e-3)[..., None] * (noise + pool)[..., None]
+
+
 def painted(info, mixes=None, paper='#FFFFFF', px_per_mm=5.0, max_px=2400, palette=False):
     """The sheet as it might look painted: RGB uint8, whole page, first row at the top.
     palette: extend the page downward with the palette, for the color reference."""
@@ -976,25 +1104,26 @@ def painted(info, mixes=None, paper='#FFFFFF', px_per_mm=5.0, max_px=2400, palet
     def px(x0, y0, x1, y1):
         return slice(int(round((ph - y1) * s)), int(round((ph - y0) * s))), slice(int(round(x0 * s)), int(round(x1 * s)))
 
-    zone, strength = np.zeros((H, W), np.uint8), np.ones((H, W), np.float32)
+    mixes = {**MIXES, **(mixes or {})}
+    density = np.zeros((H, W, 3), np.float32)
     a = px(*info['frame'])
     size = (a[1].stop - a[1].start, a[0].stop - a[0].start)
-    zone[a] = np.asarray(Image.fromarray(info['lab']).resize(size, Image.NEAREST))
-    tone = np.clip(1.0 + 0.3 * (0.55 - nd.gaussian_filter(info['hs'], 1.5)), 0.9, 1.1)
-    strength[a] = np.asarray(Image.fromarray(tone.astype(np.float32)).resize(size, Image.BILINEAR))
+    zone = Image.fromarray(info['lab']).resize(size, Image.NEAREST)
     if info['streams']:
-        im = Image.fromarray(zone)
-        d = ImageDraw.Draw(im)
+        d = ImageDraw.Draw(zone)
+        x0, y1 = info['frame'][0], info['frame'][3]
         for p in info['streams']:
-            d.line([(x * s, (ph - y) * s) for x, y in p], fill=WATER, width=max(1, int(round(0.8 * s))))
-        zone = np.array(im)
-    for z, b in info['samples'] if palette else ():
-        q = px(*b)
-        zone[q] = z
-        strength[q] = np.linspace(1.5, 0.45, q[1].stop - q[1].start)     # strong to watery
-    table = np.ones((max(ZONES) + 1, 3), np.float32)
-    for z, mix in {**MIXES, **(mixes or {})}.items():
-        c = mix_color(mix).lstrip('#')
-        table[z] = [max(1, int(c[i:i + 2], 16)) / 255.0 for i in (0, 2, 4)]
+            d.line([((x - x0) * s, (y1 - y) * s) for x, y in p], fill=WATER, width=max(1, int(round(0.8 * s))))
+    density[a] = _painted_map(np.asarray(zone).astype(np.int64),
+                              np.asarray(Image.fromarray(info['hs']).resize(size, Image.BILINEAR)), mixes, s)
+    if palette:
+        for z, b in info['samples']:
+            q = px(*b)
+            n = q[1].stop - q[1].start
+            density[q] = _density(mix_color(mixes[z])) * np.linspace(1.5, 0.45, n)[None, :, None]    # strong to watery
+        for name, b in info['blends']:
+            q = px(*b)
+            n = q[1].stop - q[1].start
+            density[q] = wash(name, np.linspace(*blend_levels(name, [z for z, _ in info['samples']]), n), mixes)[None]
     base = np.array([int(paper.lstrip('#')[i:i + 2], 16) / 255.0 for i in (0, 2, 4)], np.float32)
-    return (np.clip(base * table[zone] ** strength[..., None], 0, 1) * 255.0 + 0.5).astype(np.uint8)
+    return (np.clip(base * np.exp(-density), 0, 1) * 255.0 + 0.5).astype(np.uint8)
