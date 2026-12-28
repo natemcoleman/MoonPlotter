@@ -801,6 +801,31 @@ def test_watercolor_painted_preview():
     assert b > g > r and r < 120                                              # the paint that was asked for
 
 
+def test_watercolor_washes_blend():
+    import watercolor as WC
+    mixes = dict(WC.MIXES)
+    zones = WC.WASHES['forest'][0]
+    ramp = WC.wash('forest', np.linspace(-0.5, 2.0, 60), mixes).sum(axis=1)
+    assert (np.diff(ramp) > 0).all() and np.diff(ramp).max() < 0.12 * np.ptp(ramp)     # darker all the way, no steps
+    at_one = WC.wash('forest', 1.0, mixes)                                             # a numbered color plus its touch
+    assert np.abs(at_one - WC._density(WC.mix_color(mixes[zones[1]]))).max() < 0.1
+    assert all(p in WC.PAINTS for _, a, b, _ in WC.WASHES.values() for p, _ in (a, b))     # only the owner's paints
+    # on the map: many shades per number, and the bars show no zone that the map lacks
+    _, _, info, _ = _watercolor_case()
+    im = WC.painted(info, px_per_mm=3.0)
+    assert np.array_equal(im, WC.painted(info, px_per_mm=3.0))                         # the same picture every time
+    x0, y0, x1, y1 = info['frame']
+    part = im[int((215 - y1) * 3):int((215 - y0) * 3), int(x0 * 3):int(x1 * 3)]
+    lab = info['lab'][np.linspace(0, info['lab'].shape[0] - 1, part.shape[0]).astype(int)][
+        :, np.linspace(0, info['lab'].shape[1] - 1, part.shape[1]).astype(int)]
+    light = [part[lab == z].astype(float).sum(axis=1) for z in zones if (lab == z).any()]
+    assert len(light) > 1 and all(np.ptp(v) > 60 for v in light) and light[0].mean() > light[-1].mean()
+    _, _, six, _ = _watercolor_case(colors=6)
+    assert WC.blend_levels('forest', [z for z, _ in six['samples']])[1] == 1.0
+    for _, b in info['blends']:
+        assert b[3] < min(s[1] for _, s in info['samples']) and b[1] > -info['palette_mm']
+
+
 def test_watercolor_numbers_are_not_plotted():
     WC, segs, info, ext = _watercolor_case()
     _, without, bare, _ = _watercolor_case(numbers=False)
